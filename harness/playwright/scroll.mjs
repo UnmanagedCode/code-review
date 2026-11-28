@@ -24,6 +24,7 @@ const SCREENS = {
   list: q({}),
   inbox: q({ view: 'inbox' }),
   overview: q({ review: range }),
+  'overview page': q({ review: range, view: 'overview' }),
   'file a.js': q({ review: range, file: 'a.js' }),
   'file c.js': q({ review: range, file: 'c.js' }),
   'file wide.js': q({ review: range, file: 'wide.js' }),
@@ -69,8 +70,30 @@ const docState = (root) => root.locator('html').evaluate((el) => {
   const d = el.ownerDocument;
   const s = d.scrollingElement;
   const aside = d.querySelector('aside');
-  return { sh: s.scrollHeight, ch: s.clientHeight, sw: s.scrollWidth, cw: s.clientWidth, scrollY: s.scrollTop, scrollX: s.scrollLeft, asideTop: aside ? Math.round(aside.getBoundingClientRect().top) : null };
+  return { ash: aside?.scrollHeight ?? null, ach: aside?.clientHeight ?? null, sh: s.scrollHeight, ch: s.clientHeight, sw: s.scrollWidth, cw: s.clientWidth, scrollY: s.scrollTop, scrollX: s.scrollLeft, asideTop: aside ? Math.round(aside.getBoundingClientRect().top) : null };
 });
+/**
+ * Every rendered `position: absolute` element whose containing block (`offsetParent`) lies outside its nearest scroll container: it
+ * escapes that container's clip and stretches whatever scrolls above it. Elements with no scroller above them, or no containing
+ * block (display: none, fixed), are out of scope. Resolves a short description per offender.
+ */
+const escapees = (root) => root.locator('html').evaluate((el) => {
+  const d = el.ownerDocument;
+  const scrolls = (n) => { const c = getComputedStyle(n); return ['auto', 'scroll'].includes(c.overflowY) || ['auto', 'scroll'].includes(c.overflowX); };
+  const name = (n) => `${n.tagName.toLowerCase()}${n.getAttribute('role') ? `[${n.getAttribute('role')}]` : ''}.${String(n.getAttribute('class') ?? '').split(' ').slice(0, 3).join('.')}`;
+  const out = [];
+  for (const n of d.querySelectorAll('body *')) {
+    if (getComputedStyle(n).position !== 'absolute' || !n.offsetParent) continue;
+    let s = n.parentElement;
+    while (s && !scrolls(s)) s = s.parentElement;
+    if (s && !s.contains(n.offsetParent)) out.push(`${name(n)} "${(n.textContent ?? '').trim().slice(0, 20)}" escapes ${name(s)} (containing block ${name(n.offsetParent)})`);
+  }
+  return out;
+});
+const assertContained = async (root, label) => {
+  const out = await escapees(root);
+  assert.deepEqual(out.slice(0, 3), [], `${label}: ${out.length} absolutely-positioned element(s) escape their scroll container`);
+};
 const hostScrollY = (page) => page.evaluate(() => document.scrollingElement.scrollTop);
 /** The nearest ancestor-or-self that scrolls on the given axis. */
 const scrollerOf = (locator, axis = 'y') => locator.evaluateHandle((el, ax) => {
@@ -138,6 +161,34 @@ try {
             assert.ok(s.sh <= s.ch, `document overflows vertically: scrollHeight ${s.sh} > clientHeight ${s.ch}`);
             assert.ok(s.sw <= s.cw, `document overflows horizontally: scrollWidth ${s.sw} > clientWidth ${s.cw}`);
             if (embed === 'iframe') assert.equal(await hostScrollY(page), 0, 'the host page did not scroll');
+            // The sidebar itself has nothing to scroll at a full desktop height (short windows legitimately overflow it).
+            if (vp === 'desktop' && s.ash !== null) assert.ok(s.ash <= s.ach, `the sidebar scrolls with empty space: scrollHeight ${s.ash} > clientHeight ${s.ach}`);
+            // The rule behind the symptom: absolute content stays inside the scroller that holds it.
+            await assertContained(root, `${name}`);
+          });
+        }
+
+        // 1b. The same rule on every pane tab and thread filter (inactive panels are display: none, so each must be shown to be checked).
+        for (const screen of ['overview', 'guided']) {
+          await check(`1b ${embed} ${vp} ${screen} tabs`, async () => {
+            await page.unrouteAll({ behavior: 'ignoreErrors' });
+            const root = await open(page, embed, SCREENS[screen]);
+            await settle(root);
+            for (const list of ['Review pane', 'Thread filter']) {
+              const tabs = root.getByRole('tablist', { name: list }).first().getByRole('tab');
+              for (let i = 0; i < await tabs.count(); i++) {
+                const tab = tabs.nth(i);
+                await tab.click();
+                await assertContained(root, `${screen} / ${list} / ${(await tab.textContent()).trim()}`);
+                if (list === 'Review pane' && /^Threads/.test(await tab.textContent())) {
+                  const filters = root.getByRole('tablist', { name: 'Thread filter' }).getByRole('tab');
+                  for (let j = 0; j < await filters.count(); j++) {
+                    await filters.nth(j).click();
+                    await assertContained(root, `${screen} / Threads / filter ${j}`);
+                  }
+                }
+              }
+            }
           });
         }
 
@@ -240,6 +291,20 @@ try {
             assert.ok((await scrollInfo(sc)).canY, 'the phone file list overflows');
             await wheelOver(page, panel, 0, 400);
             assert.ok((await scrollInfo(sc)).top > 0, 'the phone file list scrolled');
+            assert.equal((await docState(root)).scrollY, 0, 'the document did not scroll');
+          });
+        }
+
+        // The phone layout's own `main` scrolls the overview page (it has no inner scroller there).
+        if (embed === 'top' && vp === 'phone') {
+          await check('4 phone main', async () => {
+            await page.unrouteAll({ behavior: 'ignoreErrors' });
+            const root = await open(page, embed, SCREENS['overview page']);
+            await settle(root);
+            const main = root.getByRole('main');
+            assert.ok(await main.evaluate((n) => n.scrollHeight > n.clientHeight), 'the phone main overflows');
+            await wheelOver(page, main, 0, 400);
+            assert.ok(await main.evaluate((n) => n.scrollTop > 0), 'the phone main scrolled');
             assert.equal((await docState(root)).scrollY, 0, 'the document did not scroll');
           });
         }

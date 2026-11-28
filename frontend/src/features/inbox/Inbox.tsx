@@ -36,7 +36,7 @@ export function Inbox() {
   const close = useCloseReview(inbox.reload);
   return (
     <section aria-label="Inbox" className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="relative min-h-0 flex-1 overflow-y-auto">
         {inbox.loading && !inbox.data ? <Loading label="Loading inbox" />
           : inbox.error && !inbox.data ? <ErrorState error={inbox.error} onRetry={inbox.reload} />
             : inbox.data && inbox.data.reviews.length === 0 ? <Empty title="No open reviews" />

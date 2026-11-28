@@ -34,7 +34,7 @@ docs/                  features, protocol, architecture
 frontend/              index.html, vite.config.ts, public/theme-init.js, src/{lib,state,features,components,test}
 tests/                 node --test backend tests
 harness/mutation/      code-mutant config (see its README)
-harness/playwright/    seed.mjs, snap.mjs (screenshots), golden.mjs (interaction), jumpnav.mjs (keyboard navigation)
+harness/playwright/    seed.mjs, snap.mjs (screenshots), golden.mjs (interaction), jumpnav.mjs (keyboard navigation), scroll.mjs (scroll containment)
 harness/bench/         open-review.mjs (openReview timing), requests.mjs (per-request round trips), highlight.mjs (worst-case highlighting per language); see its README
 .wiki/                 durable project knowledge
 ```
@@ -61,6 +61,7 @@ export CC_PROJECTS_ROOT=/path/to/projects-root
 node harness/playwright/snap.mjs    # screenshots to harness/playwright/out/ (gitignored)
 node harness/playwright/golden.mjs  # golden-path interactions, one screenshot per step
 node harness/playwright/jumpnav.mjs # keyboard navigation (steppers, shortcuts, overlay), desktop and phone
+node harness/playwright/scroll.mjs  # scroll containment: the page never scrolls, scrollers still do
 ```
 
 ### Install in cc

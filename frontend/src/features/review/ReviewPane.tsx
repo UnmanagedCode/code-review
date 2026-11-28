@@ -92,10 +92,10 @@ export function ReviewPane() {
           <TabsTrigger value="threads">Threads <ThreadsBadge /></TabsTrigger>
           {hasHistory && <TabsTrigger ref={historyTab} value="history">History</TabsTrigger>}
         </TabsList>
-        {panel('files', 'min-h-0 overflow-y-auto', <Files />)}
-        {hasGuide && panel('guided', 'min-h-0 overflow-y-auto', <GuidePanel />)}
+        {panel('files', 'relative min-h-0 overflow-y-auto', <Files />)}
+        {hasGuide && panel('guided', 'relative min-h-0 overflow-y-auto', <GuidePanel />)}
         {panel('threads', 'flex min-h-0 flex-col', <ThreadPanel active={tab === 'threads'} />)}
-        {hasHistory && panel('history', 'min-h-0 overflow-y-auto', <HistoryList />)}
+        {hasHistory && panel('history', 'relative min-h-0 overflow-y-auto', <HistoryList />)}
       </Tabs>
     </div>
   );

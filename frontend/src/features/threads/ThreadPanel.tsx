@@ -93,7 +93,7 @@ function CompareThreadPanel({ compare }: { compare: NonNullable<ReturnType<typeo
           <TabsTrigger value="unplaced">Not in diff <Badge variant="secondary">{unplaced.length}</Badge></TabsTrigger>
           <TabsTrigger value="review">Review <Badge variant="secondary">{ctx.reviewThreads.length}</Badge></TabsTrigger>
         </TabsList>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="relative min-h-0 flex-1 overflow-y-auto">
           <TabsContent value="file">
             {gate ?? (fileThreads.length ? compareList(fileThreads, compare, false) : <Empty title="No threads in this file" />)}
           </TabsContent>
@@ -175,7 +175,7 @@ function ReviewThreadPanel({ active }: { active: boolean }) {
           <TabsTrigger value="review">Review <Badge variant="secondary">{ctx.reviewThreads.length}</Badge></TabsTrigger>
           {dropped.length > 0 && <TabsTrigger value="dropped">Dropped <Badge variant="secondary">{dropped.length}</Badge></TabsTrigger>}
         </TabsList>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="relative min-h-0 flex-1 overflow-y-auto">
           <TabsContent value="file">
             {gate ?? (fileThreads.length ? <ThreadList rows={fileThreads.map(rowOf)} full={full} /> : <Empty title="No threads in this file">Select lines in the gutter to start a thread.</Empty>)}
           </TabsContent>

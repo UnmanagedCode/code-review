@@ -29,7 +29,7 @@ export function ReviewList({ project, worktree }: { project: string; worktree: s
           <option value="all">All</option>
         </NativeSelect>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="relative min-h-0 flex-1 overflow-y-auto">
         {list.loading && !list.data ? <Loading label="Loading reviews" />
           : list.error && !list.data ? <ErrorState error={list.error} onRetry={list.reload} />
             : list.data && list.data.reviews.length === 0 ? <Empty title={EMPTY_TITLE[status] ?? 'No reviews yet'}>Start one with “New review”.</Empty>

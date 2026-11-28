@@ -28,6 +28,7 @@ const SCREENS = {
   'file a.js': q({ review: range, file: 'a.js' }),
   'file c.js': q({ review: range, file: 'c.js' }),
   'file wide.js': q({ review: range, file: 'wide.js' }),
+  'compare 1..2': q({ review: range, compare: '1..2', file: 'a.js' }),
   guided: `${world.url}/?${new URLSearchParams({ project: 'app', worktree: 'guided', review: guided })}`,
 };
 const VIEWPORTS = { desktop: [1280, 800], short: [1280, 300], phone: [375, 700], narrow: [320, 568], 'phone-short': [375, 300] };
@@ -169,7 +170,7 @@ try {
         }
 
         // 1b. The same rule on every pane tab and thread filter (inactive panels are display: none, so each must be shown to be checked).
-        for (const screen of ['overview', 'guided']) {
+        for (const screen of ['overview', 'guided', 'compare 1..2']) {
           await check(`1b ${embed} ${vp} ${screen} tabs`, async () => {
             await page.unrouteAll({ behavior: 'ignoreErrors' });
             const root = await open(page, embed, SCREENS[screen]);

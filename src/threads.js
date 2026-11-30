@@ -1,9 +1,11 @@
 import { makeAnchor, onFile } from './anchor.js';
 import { attempt, Refusal } from './refusals.js';
-import { authorFor, assertOpen, currentRound, inReview, viewReview } from './context.js';
+import { authorFor, assertOpen, currentRound, inReview } from './context.js';
+import { followedView } from './syncFollow.js';
 import { threadView, tally, liveSig } from './rollup.js';
 import { citationsForMessage } from './citations.js';
-import { bump, summaryById } from './reviews.js';
+import { summaryById } from './reviews.js';
+import { bump } from './activity.js';
 import { isBinaryFile } from './snapshot.js';
 import { isConductorProject } from './checkouts.js';
 
@@ -263,7 +265,7 @@ export const markRead = (id, { threadId } = {}) => attempt(async () => {
 });
 
 /** Threads (default: open ones) with their anchored text and every message's cited code resolved. */
-export const listThreads = (id, { status = 'open', file, owner } = {}) => attempt(() => viewReview(id, async (review, env) => {
+export const listThreads = (id, { status = 'open', file, owner } = {}) => attempt(() => followedView(id, async (review, env) => {
   if (!['open', 'resolved', 'outdated', 'all'].includes(status)) throw invalid('status must be open, resolved, outdated or all');
   if (owner !== undefined && !['user', 'agents'].includes(owner)) throw invalid('owner must be user or agents');
   const picked = review.threads.filter((t) => (status === 'all' || t.status === status) && (!file || t.anchor.file === file)

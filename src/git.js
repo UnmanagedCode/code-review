@@ -457,30 +457,69 @@ function parseStatus(text) {
 /** {head, branch, dirty} from one `git status`. */
 export const statusOf = async (place) => parseStatus((await read(place, STATUS_ARGS)).stdout);
 
-// Read-only. $1 the checkout, $2 the main checkout (either may be ''), $3 '1' for status, then shas. Enters the first
-// that exists (exit PATH_MISSING: neither), prints "<checkout|main>\0<first sha missing from the object store, or nothing>\0",
-// then, when asked and in the checkout, the status records.
+// Read-only. $1 the checkout, $2 the main checkout (either may be ''), $3 '1' for status, $4 a commit to test for being an
+// ancestor of HEAD (or ''), then shas. Enters the first that exists (exit PATH_MISSING: neither), prints
+// "<checkout|main>\0<first sha missing from the object store, or nothing>\0<ancestry>\0", where ancestry is `1` ($4 is
+// HEAD or an ancestor of it), `0` (it is not, or git cannot tell: a commit missing from the store) or nothing (not asked,
+// or not in the checkout), then, when asked and in the checkout, the status records.
 const PROBE = `if [ -n "$1" ] && [ -e "$1" ]; then w=checkout; cd -- "$1" || exit 3
 elif [ -n "$2" ] && [ -e "$2" ]; then w=main; cd -- "$2" || exit 3
 else exit ${PATH_MISSING}; fi
-st=$3; shift 3
+st=$3; anc=$4; shift 4
 m=
 for s; do ${GIT} cat-file -e "$s^{tree}" 2>/dev/null || { m=$s; break; }; done
-printf '%s\\0%s\\0' "$w" "$m"
+a=
+if [ -n "$anc" ] && [ "$w" = checkout ]; then
+  if ${GIT} merge-base --is-ancestor "$anc" HEAD 2>/dev/null; then a=1; else a=0; fi
+fi
+printf '%s\\0%s\\0%s\\0' "$w" "$m" "$a"
 [ "$st" = 1 ] && [ "$w" = checkout ] || exit 0
 ${GIT} ${STATUS_ARGS.join(' ')} || exit 8`;
 
 /**
  * One call on `place`'s system: where a checkout is (`path`, else `mainPath`; '' = none), the first of `shas` missing
- * from that repo's object store, and (`status`, in the checkout only) its {head, branch, dirty}.
- * Resolves {where: 'checkout'|'main'|null, missing: sha|null, status: {head, branch, dirty}|null}.
+ * from that repo's object store, (`status`, in the checkout only) its {head, branch, dirty}, and (`ancestorOf`, in the
+ * checkout only) whether that commit is no longer HEAD or an ancestor of it: history was rewritten under it.
+ * Resolves {where: 'checkout'|'main'|null, missing: sha|null, status: {head, branch, dirty}|null, rewritten: true|false|null}.
  */
-export async function probe(place, { path, mainPath = '', status = false, shas = [] }) {
-  const r = await call(place, ['sh', '-c', PROBE, 'sh', path ?? '', mainPath ?? '', status ? '1' : '0', ...new Set(shas)], 'sh script', { ok: [0, PATH_MISSING], readOnly: true });
-  if (r.code === PATH_MISSING) return { where: null, missing: null, status: null };
-  const [where, missing] = r.stdout.split('\0', 2);
-  const rest = r.stdout.slice(where.length + missing.length + 2);
-  return { where, missing: missing || null, status: status && where === 'checkout' ? parseStatus(rest) : null };
+export async function probe(place, { path, mainPath = '', status = false, shas = [], ancestorOf = '' }) {
+  const r = await call(place, ['sh', '-c', PROBE, 'sh', path ?? '', mainPath ?? '', status ? '1' : '0', ancestorOf ?? '', ...new Set(shas)], 'sh script', { ok: [0, PATH_MISSING], readOnly: true });
+  if (r.code === PATH_MISSING) return { where: null, missing: null, status: null, rewritten: null };
+  const [where, missing, anc] = r.stdout.split('\0', 3);
+  const rest = r.stdout.slice(where.length + missing.length + anc.length + 3);
+  return {
+    where, missing: missing || null, status: status && where === 'checkout' ? parseStatus(rest) : null,
+    rewritten: anc === '1' ? false : anc === '0' ? true : null,
+  };
+}
+
+/** Whether commit `a` is `b` or an ancestor of it; false also when either is missing from the object store. */
+export async function isAncestor(place, a, b) {
+  return (await read(place, ['merge-base', '--is-ancestor', a, b], { ok: [0, 1, 128] })).code === 0;
+}
+
+// $1 the checkout, $2 one commit, $3..$4 a range, $5 its commit cap. The stable patch id of $2, then of each commit of
+// the range (at most $5), as `<patch id> <commit>` lines. A merge is diffed against its first parent; a commit with no
+// diff prints no line, nor does $2 when it is missing from the store. The range's ends must resolve (exit 8 otherwise).
+const PATCH_IDS = `${CD}
+s=$1 f=$2 t=$3 n=$4
+LOG='log -p -m --first-parent --no-color --no-ext-diff --no-textconv --format=commit%x20%H'
+{ ${GIT} cat-file -e "$f^{commit}" && ${GIT} cat-file -e "$t^{commit}"; } 2>/dev/null || exit 8
+${GIT} $LOG --no-walk "$s" 2>/dev/null | ${GIT} patch-id --stable || exit 8
+${GIT} $LOG --max-count="$n" "$f..$t" | ${GIT} patch-id --stable || exit 8`;
+
+/**
+ * Stable patch ids (`git patch-id --stable`) of commit `sha` and of the commits of `from..to` (at most `max`), in one
+ * read-only call: Map commit -> patch id. A commit with no patch (empty, a merge with no first-parent change, or missing) is absent.
+ */
+export async function patchIds(place, sha, from, to, max) {
+  const r = await readSh(place, PATCH_IDS, [sha, from, to, String(max)]);
+  const ids = new Map();
+  for (const line of r.stdout.split('\n')) {
+    const [id, commit] = line.trim().split(' ');
+    if (id && commit) ids.set(commit, id);
+  }
+  return ids;
 }
 
 /** Raw unified diff between two trees/commits. */

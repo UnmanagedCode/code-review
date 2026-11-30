@@ -55,8 +55,9 @@ export function makeEnv(review, scope = lookupScope()) {
     /** {path, place, mainPath, mainPlace, …} from cc; `path`/`place` null when cc no longer knows the checkout. */
     checkout: () => (co ??= locateCheckout(review, scope)),
     /**
-     * One exec: {where: 'checkout'|'main'|null, missing, status} for the checkout (else, on committed reviews, its main
-     * one), the current round's shas, and (`status`, asked by the first caller only) the checkout's git status.
+     * One exec: {where: 'checkout'|'main'|null, missing, status, rewritten} for the checkout (else, on committed reviews,
+     * its main one), the current round's shas, and (`status`, asked by the first caller only) the checkout's git status
+     * and, on a range review, whether the round's head is no longer an ancestor of HEAD (`rewritten`; see `git.probe`).
      * A checkout git does not find evicts the project's cached lookups.
      */
     probe({ status = false } = {}) {
@@ -64,14 +65,16 @@ export function makeEnv(review, scope = lookupScope()) {
       probed = (async () => {
         const c = await env.checkout();
         const at = c.place ?? c.mainPlace;
-        if (!at) return { where: null, missing: null, status: null };
+        if (!at) return { where: null, missing: null, status: null, rewritten: null };
         const cur = currentRound(review);
         const mainPath = review.kind === 'uncommitted' ? '' : c.mainPath;
-        const r = await git.probe(at, { path: c.path, mainPath, status, shas: [cur.baseSha, cur.headSha] });
+        const ancestorOf = status && review.kind === 'range' ? cur.headSha : '';
+        const r = await git.probe(at, { path: c.path, mainPath, status, shas: [cur.baseSha, cur.headSha], ancestorOf });
         if (r.where !== 'checkout') scope.evict(review.project);
         return r;
       })();
-      probed.catch(() => { probed = null; });
+      // A system that cannot answer stays unanswered for the rest of the request (one wait, not one per caller); other failures may be retried.
+      probed.catch((e) => { if (!(e instanceof Refusal && UNREACHABLE.includes(e.code))) probed = null; });
       return probed;
     },
     /** Place git objects are read from; committed reviews fall back to the main checkout. */

@@ -7,13 +7,14 @@ export const STALE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 export const BUCKETS = ['needs-you', 'waiting', 'nothing', 'stale'];
 
 /** Why a review needs the human, most urgent first: `reasons` lists the applicable codes in this order. */
-export const REASONS = ['threads', 'send-failed', 'send-pending', 'hunks', 'groups', 'not-opened', 'unsent', 'never-sent'];
+export const REASONS = ['threads', 'send-failed', 'sync-blocked', 'send-pending', 'hunks', 'groups', 'not-opened', 'unsent', 'never-sent'];
 
 function reasonsOf(review, item) {
   const sub = item.lastSubmission?.status;
   const primary = {
     threads: item.threadStates.awaitingHuman + item.threadStates.verifyResolution > 0,
     'send-failed': sub === 'failed',
+    'sync-blocked': review.followBlocked !== null,
     'send-pending': sub === 'pending',
     hunks: (item.hunks?.pending ?? 0) > 0,
     groups: item.groupsPending > 0,

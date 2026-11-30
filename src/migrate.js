@@ -59,6 +59,12 @@ const closedField = (review) => {
   for (const t of review.threads) if (t.closed === undefined) t.closed = t.status === 'outdated' && t.resolution ? carriedClose(t) : null;
 };
 
+/** Gives every round that predates history-rewrite following a null `sync` (it was not made by following one). */
+const roundSync = (review) => { for (const r of review.rounds) if (r.sync === undefined) r.sync = null; };
+
+/** Gives a review that predates history-rewrite following a null `followBlocked` (nothing blocked). */
+const followBlockedField = (review) => { review.followBlocked ??= null; };
+
 const upgrade = (review) => {
   backfill(review);
   authorField(review);
@@ -69,6 +75,8 @@ const upgrade = (review) => {
   viewedFilesField(review);
   roundHunkIds(review);
   closedField(review);
+  roundSync(review);
+  followBlockedField(review);
 };
 
 /**

@@ -40,7 +40,7 @@ REST under `/api` (JSON), an SSE stream, and the cc MCP endpoint. Behaviour behi
     | `BASE_COMMIT_REWRITTEN` | a sha base among the branch's own commits with no unique patch-id counterpart (dropped, squashed, changed in a conflict), or gone from the store |
     | `REF_UNKNOWN` | a ref base that no longer resolves |
     | `NO_COMMON_ANCESTOR` | the base shares no history with the new HEAD |
-    | `DIFF_TOO_LARGE` | the rewritten range's diff is over the size limit (`followBlocked` only) |
+    | `DIFF_TOO_LARGE` | the history read to plan a commit base, or the rewritten range's diff, is over the size limit (`followBlocked` only) |
   - `groups` is `{total, accepted, rejected, pending, ungrouped, guideMe}` (the current round's groups; `ungrouped` counts hunks in no group, `null` while the snapshot is unreadable; `guideMe` is a boolean), or `null` on uncommitted reviews.
   - `counts.hunks` is `{pending,accepted,rejected}`, or `{total}` for uncommitted reviews.
   - `counts.threadStates` is `{awaitingHuman, verifyResolution, unsent, awaitingAgent}`: the open threads of every anchor by `Thread.state`. The four sum to `counts.threads.open`.

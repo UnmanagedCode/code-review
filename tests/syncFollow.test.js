@@ -452,3 +452,28 @@ test('a sha base abbreviated below seven characters is still a commit and is rem
   assert.deepEqual([got.review.round, got.review.target.base, got.review.synced.baseRemapped], [2, c1x, { from: short, to: c1x }]);
   assert.deepEqual(paths(got), ['b.js', 'n.js']);
 });
+
+test('threads an auto-follow makes outdated carry the closed record: a resolved one stays closed, an open one can be closed and reopened', async () => {
+  // Invariant: the automatic follow outdates through the same path as a refresh (goOutdated): a resolved thread keeps its
+  // resolution as `closed`, an open one gets `closed: null` and can then be closed and reopened (status stays outdated);
+  // counts and the outdated filter of list_threads hold both, after the follow and after each close.
+  const { wt } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  const open = ok(await threads.annotate(review.id, HUMAN, { anchor: at('a.js', 2), kind: 'comment', body: 'still open' })).thread.id;
+  const done = ok(await threads.annotate(review.id, HUMAN, { anchor: at('a.js', 2), kind: 'finding', severity: 'minor', body: 'fixed already' })).thread.id;
+  ok(await threads.setThreadStatus(review.id, done, { status: 'resolved', disposition: 'fixed' }));
+  rewriteC1(wt, { 1: 'ONE', 2: 'TWO', 3: 'THREE', 4: 'FOUR', 5: 'FIVE' }); // the lines and their context change: outdated
+  const listed = ok(await threads.listThreads(review.id, { status: 'outdated' })); // this read follows the rewrite
+  assert.deepEqual(listed.threads.map((t) => t.id).sort(), [done, open].sort());
+  assert.equal(listed.counts.outdated, 2);
+  const byId = (id) => store.read(id).threads;
+  const closedOf = (tid) => byId(review.id).find((t) => t.id === tid).closed;
+  assert.equal(rounds(review.id).at(-1).sync.report.threads.outdated, 2);
+  assert.deepEqual([closedOf(done).disposition, closedOf(done).by, closedOf(open)], ['fixed', { kind: 'human' }, null]);
+  const closed = ok(await threads.setClosed(review.id, open, { closed: true }));
+  assert.deepEqual([closed.thread.status, closed.thread.closed.by], ['outdated', { kind: 'human' }]);
+  ok(await threads.setClosed(review.id, open, { closed: false }));
+  assert.equal(closedOf(open), null);
+  const after = ok(await threads.listThreads(review.id, { status: 'outdated' }));
+  assert.deepEqual([after.threads.length, after.counts.outdated, after.counts.open], [2, 2, 0]);
+});

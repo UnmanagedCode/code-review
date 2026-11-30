@@ -89,7 +89,7 @@ Then Settings → Plugins → Rescan, and enable.
 - The commit-filter view of a range review is read-only.
 - Past-round views are read-only; open/resolved there is the thread's current status (unless it went outdated later), and they show no verdicts.
 - Uncommitted edits are not pushed: the UI re-fetches on focus or an interval.
-- A branch `base` follows its branch at each refresh. A sha base moves only when history is rewritten under the review (a sync or rebase): to the new fork point, or to its rebased counterpart by patch id. An upstream sha base older than the fork point does not follow (`BASE_BEFORE_FORK`); a Refresh then keeps it, so the range includes the upstream commits.
+- A branch `base` follows its branch at each refresh. A sha base moves only when history is rewritten under the review (a sync or rebase): to the new fork point, or to its rebased counterpart by patch id. A sha base on the base branch other than the old fork point does not follow (`BASE_NOT_FORK_POINT`); a Refresh then keeps it, so the range includes upstream commits.
 - A range review follows a sync or rebase on the review list, review, diff and thread-list reads only: a client that only calls `get_hunk` or reads file lines sees the pre-sync round until its next summary read.
 - A comment posted from a view loaded before an automatic follow has its line numbers read against the new round, as with a comment racing an agent's `refresh_review`.
 - Renaming a file resets the verdicts of its hunks.

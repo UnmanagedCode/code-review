@@ -2053,7 +2053,7 @@
       },
       {
         "name": "reply",
-        "description": "Reply on a thread. resolve:true closes an open thread, or an outdated one not yet closed, that you opened (a conductor: any such thread an agent opened); a finding also needs `disposition`. An outdated thread stays outdated and gains `closed`. Otherwise it proposes resolution to the human. The result says which.",
+        "description": "Reply on a thread. resolve:true closes an open thread, or an outdated one not yet closed, that you opened (a conductor: any such thread an agent opened); a finding also needs `disposition`. Otherwise it proposes resolution to the human. The result says which.",
         "inputSchema": {
           "type": "object",
           "properties": {

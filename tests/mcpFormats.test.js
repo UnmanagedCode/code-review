@@ -105,6 +105,15 @@ test('shared sub-schemas are one shape: the review in open_review and get_review
   for (const k of Object.keys(plain)) if (k !== 'messages') assert.deepEqual(rest[k], plain[k], k);
 });
 
+test('every Thread schema (list_threads, annotate, reply) requires closed, and requires every property it declares', () => {
+  // Invariant: `closed` is always present in a Thread reply, so dropping it from `required` (or adding a property without requiring it) fails here.
+  const threadSchemas = [schemaOf('list_threads').properties.threads.items, schemaOf('annotate').properties.thread, schemaOf('reply').properties.thread];
+  for (const t of threadSchemas) {
+    assert.ok(t.required.includes('closed'));
+    assert.deepEqual([...t.required].sort(), Object.keys(t.properties).sort());
+  }
+});
+
 test('handlers, views and the manifest name the same tools', () => {
   // Invariant: a tool added to one of the three is added to all of them.
   const names = manifest.mcp.tools.map((t) => t.name).sort();

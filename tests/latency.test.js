@@ -166,6 +166,19 @@ test('a committed review\'s detail costs one exec with its snapshot cached and t
   assert.equal(miss.execs.length, 2);
 });
 
+test('an open range review with no rewrite costs its reads one PROBE each: detail, list row, summary, diff and thread list', async () => {
+  // Invariant: the rewrite check rides on the summary's PROBE (its ancestry field): with the snapshot cached, a read that may follow costs exactly that one exec, and one exec it is.
+  const { range } = await reviewed();
+  ok(await threads.annotate(range.id, HUMAN, { anchor: { kind: 'lines', file: 'a.js', side: 'new', startLine: 2 }, kind: 'comment', body: 'x' }));
+  for (const run of [() => reviews.getReview(range.id), () => reviews.summaryById(range.id), () => reviews.diff(range.id, {}), () => threads.listThreads(range.id, {}),
+    () => reviews.listReviews({ project: 'app', worktree: 'feature' })]) {
+    const { value, execs } = await counted(run);
+    ok(value);
+    assert.equal(execs.length, 1, execs.map((b) => b.argv[2]?.slice(0, 40) ?? b.argv[0]).join(' | '));
+    assert.match(execs[0].argv[2], /w=checkout/);
+  }
+});
+
 test('an uncommitted review\'s detail, summary and diff cost exactly two execs, with or without threads', async () => {
   // Invariant: an uncommitted snapshot is SCAN + FINISH; the threads' lines the sweep needs come back in FINISH, so the sweep reads nothing more.
   const { uncommitted } = await reviewed();
@@ -206,11 +219,11 @@ test('git.probe: where the checkout or its main one is, the first missing sha, a
   const head = wt.git('rev-parse', 'HEAD');
   const gone = 'f'.repeat(40);
   assert.deepEqual(await git.probe(at, { path: wt.dir, mainPath: w.repo.dir, status: true, shas: [head, gone, 'e'.repeat(40)] }),
-    { where: 'checkout', missing: gone, status: { head, branch: 'br-feature', dirty: true } });
-  assert.deepEqual(await git.probe(at, { path: wt.dir, shas: [head] }), { where: 'checkout', missing: null, status: null });
-  assert.deepEqual(await git.probe(at, { path: `${wt.dir}-gone`, mainPath: w.repo.dir, status: true, shas: [head] }), { where: 'main', missing: null, status: null });
-  assert.deepEqual(await git.probe(at, { path: '', mainPath: '', status: true, shas: [head] }), { where: null, missing: null, status: null });
-  assert.deepEqual(await git.probe(at, { path: `${wt.dir}-gone`, mainPath: `${w.repo.dir}-gone` }), { where: null, missing: null, status: null });
+    { where: 'checkout', missing: gone, status: { head, branch: 'br-feature', dirty: true }, rewritten: null });
+  assert.deepEqual(await git.probe(at, { path: wt.dir, shas: [head] }), { where: 'checkout', missing: null, status: null, rewritten: null });
+  assert.deepEqual(await git.probe(at, { path: `${wt.dir}-gone`, mainPath: w.repo.dir, status: true, shas: [head] }), { where: 'main', missing: null, status: null, rewritten: null });
+  assert.deepEqual(await git.probe(at, { path: '', mainPath: '', status: true, shas: [head] }), { where: null, missing: null, status: null, rewritten: null });
+  assert.deepEqual(await git.probe(at, { path: `${wt.dir}-gone`, mainPath: `${w.repo.dir}-gone` }), { where: null, missing: null, status: null, rewritten: null });
 });
 
 test('a probe that fails with sh\'s own exit 2 is a loud error, never "checkout gone"', async () => {

@@ -406,6 +406,19 @@ test('a review stored without `author`, once migrated, answers get_review and a 
   assert.deepEqual([again.reused, again.review.author], [true, null]);
 });
 
+test('a review stored before history-rewrite following, once migrated, answers get_review within its schema', async () => {
+  // Invariant: migrateStore gives a stored review with no round sync and no followBlocked both as null, so get_review json validates (synced and followBlocked are required) and the read path defaults nothing.
+  const { review } = await reviewOnFeature();
+  const file = `${w.store.dir}/reviews/${review.id}.json`;
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete stored.followBlocked;
+  for (const r of stored.rounds) delete r.sync;
+  fs.writeFileSync(file, JSON.stringify(stored));
+  await migrateStore();
+  const got = await json('get_review', { review: review.id });
+  assert.deepEqual([got.review.synced, got.review.followBlocked], [null, null]);
+});
+
 test('get_hunk on a binary file: json says binary and text says there are no lines', async () => {
   // Invariant: the snapshot's binary flag reaches get_hunk json (`binary: true`) and the text head of its file-level hunk reads `(binary file: no lines)`.
   const wt = w.addWorktree();
@@ -445,7 +458,7 @@ test('refresh_review reports exact counts in json and the same numbers in text',
   await reviews.setVerdict(review.id, h1, 'accepted');
   wt.commit({ 'b.js': 'z\n' });
   const got = await json('refresh_review', { review: review.id });
-  assert.deepEqual(got, { unchanged: false, round: 2, hunks: { kept: 1, reset: 0, new: 1 }, threads: { moved: 0, drifted: 0, outdated: 0, dropped: 0 }, groups: { kept: 0, dropped: 0 } });
+  assert.deepEqual(got, { unchanged: false, round: 2, hunks: { kept: 1, reset: 0, new: 1 }, threads: { moved: 0, drifted: 0, outdated: 0, dropped: 0 }, groups: { kept: 0, dropped: 0 }, synced: false });
   wt.commit({ 'b.js': 'zz\n' });
   assert.equal(await text('refresh_review', { review: review.id }), 'round 3: hunks 1 kept, 0 reset to pending, 1 new · threads 0 moved, 0 drifted, 0 outdated, 0 dropped · groups 0 kept, 0 dropped');
 });
@@ -485,4 +498,54 @@ test('reply closing an outdated finding carries closed and says closed (fixed); 
   const listed = await json('list_threads', { review: review.id, status: 'outdated' });
   assert.deepEqual(listed.threads.map((t) => t.closed.disposition), ['fixed', 'dismissed']);
   assert.match(await text('list_threads', { review: review.id, status: 'outdated' }), /outdated · closed \(dismissed\)/);
+});
+
+/** A worktree with commits c1 (a.js) and c2 (n.js) on main, rewritten by `rewrite(wt)`. */
+async function rewritten(base, rewrite) {
+  const wt = w.addWorktree();
+  const c1 = wt.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
+  wt.commit({ 'n.js': 'n1\n' }, 'c2');
+  const { review } = await json('open_review', { project: 'app', worktree: 'feature', author: 's-author', ...(base === 'c1' ? { base: c1 } : {}) }, cond);
+  rewrite(wt);
+  return { wt, c1, review };
+}
+const rebase = (wt) => { w.repo.commit({ 'up.txt': 'up\n' }); wt.git('rebase', '-q', 'main'); };
+const rewriteC1 = (wt) => {
+  wt.git('reset', '-q', '--hard', 'main');
+  wt.commit({ 'a.js': editLines({ 2: 'TWO' }) }, 'c1');
+  wt.commit({ 'n.js': 'n1\n' }, 'c2');
+};
+
+test('get_review on a review that followed a rebase: json carries synced within its schema, text says it moved and how the base went', async () => {
+  // Invariant: a followed round reaches MCP callers as `synced` (round, auto, baseRemapped, counts) valid against the schema, and the text rollup has one line naming the move and the remapped base.
+  const { c1, review } = await rewritten('c1', rebase);
+  const [got, t] = await both('get_review', { review: review.id });
+  assert.deepEqual([got.review.round, got.review.synced.round, got.review.synced.auto, got.review.synced.baseRemapped.from, got.review.followBlocked], [2, 2, true, c1, null]);
+  assert.match(t, new RegExp(`^history rewritten \\(sync\\): followed automatically, moved to round 2; hunks .* · base remapped ${c1.slice(0, 7)} → [0-9a-f]{7}$`, 'm'));
+  assert.doesNotMatch(t, /cannot follow/);
+});
+
+test('get_review on a review that cannot follow: json carries followBlocked within its schema, text says why and what a refresh keeps', async () => {
+  // Invariant: a blocked follow reaches MCP callers as `followBlocked` {code, reason, headSha}, and the text rollup has one line with the code, the reason and the kept base.
+  const { wt, c1, review } = await rewritten('c1', rewriteC1);
+  const [got, t] = await both('get_review', { review: review.id });
+  assert.deepEqual([got.review.round, got.review.synced, got.review.followBlocked.code, got.review.followBlocked.headSha], [1, null, 'BASE_COMMIT_REWRITTEN', wt.git('rev-parse', 'HEAD')]);
+  assert.match(t, new RegExp(`^history rewritten, review cannot follow \\(BASE_COMMIT_REWRITTEN\\): .*; refresh_review keeps base ${c1.slice(0, 7)}$`, 'm'));
+});
+
+test('refresh_review over a rewrite that cannot follow: json carries synced and notFollowed within its schema, text says the base was kept', async () => {
+  // Invariant: a manual refresh over a blocked rewrite answers synced true and notFollowed {code, reason} (valid against the schema), and its text adds the kept-base line.
+  const { review } = await rewritten('c1', rewriteC1);
+  const got = await json('refresh_review', { review: review.id });
+  assert.deepEqual([got.round, got.synced, got.notFollowed.code], [2, true, 'BASE_COMMIT_REWRITTEN']);
+  assert.match(await text('get_review', { review: review.id }), /^history rewritten \(sync\): followed by a refresh, moved to round 2; .* · base kept, range includes upstream changes: /m);
+});
+
+test('refresh_review over a rebase with a branch base: text adds the history-rewritten line, json the synced flag', async () => {
+  // Invariant: renderRefresh prints the rewrite line only when the refresh came over one; a branch base is never remapped (no baseRemapped).
+  const { review } = await rewritten('branch', rebase);
+  const t = await text('refresh_review', { review: review.id });
+  assert.match(t, /^round 2: .*\nhistory rewritten \(sync\) under the previous round$/);
+  const after = await json('get_review', { review: review.id });
+  assert.deepEqual([after.review.synced.auto, after.review.synced.baseRemapped], [false, null]);
 });

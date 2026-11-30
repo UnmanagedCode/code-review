@@ -206,3 +206,49 @@ test('git trace variables in the target\'s environment make no read write a file
   for (const f of Object.values(targets)) assert.equal(fs.existsSync(f), false, f);
   assert.deepEqual(fs.readdirSync(tmp), []);
 });
+
+test('reads that follow a rebase (a branch base, a fork-point commit base and an own-commit base remapped by patch id) leave the worktree, its git dirs and TMPDIR untouched', async () => {
+  // Invariant: following a history rewrite runs only reads on the checkout (PROBE's ancestry, merge-base, the patch-id
+  // script, diff): every read route, each of the three reviews first followed by a different one, leaves the whole tree,
+  // .git and the common git dir byte- and mtime-identical, and nothing in TMPDIR. The follow writes the store only.
+  w = await world();
+  w.session('s-agent');
+  const fork = w.repo.git('rev-parse', 'HEAD');
+  const co = w.addWorktree();
+  const c1 = co.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
+  co.commit({ 'n.js': 'n1\nn2\n' }, 'c2');
+  const ids = {};
+  for (const [name, base] of [['branch', undefined], ['fork', fork], ['own', c1]]) {
+    ids[name] = (await call('POST', '/reviews', { project: 'app', worktree: 'feature', ...(base ? { base } : {}) })).review.id;
+    await call('POST', `/reviews/${ids[name]}/threads`, { anchor: { kind: 'lines', file: 'n.js', side: 'new', startLine: 1 }, kind: 'comment', body: 'see a.js#L2' });
+  }
+  w.repo.commit({ 'up.txt': 'upstream\n' });
+  co.git('rebase', '-q', 'main');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-ro-tmp-'));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  w.cc.state.execEnv = { TMPDIR: tmp };
+  const roots = [w.repo.dir, co.dir];
+  const before = roots.map(treeSig);
+
+  await call('GET', `/reviews/${ids.branch}/diff`);
+  await mcp('list_threads', { review: ids.fork, status: 'all' });
+  await call('GET', '/reviews?project=app');
+  for (const id of Object.values(ids)) {
+    const got = await call('GET', `/reviews/${id}`);
+    assert.deepEqual([got.review.round, got.review.synced?.auto], [2, true], id);
+    assert.equal(got.files.some((f) => f.path === 'up.txt'), false);
+    await call('GET', `/reviews/${id}/diff?file=n.js`);
+    await call('GET', `/reviews/${id}/file?path=n.js&side=new`);
+    await call('GET', `/reviews/${id}/commits`);
+    await mcp('get_review', { review: id });
+    await mcp('list_threads', { review: id, status: 'all' });
+    await mcp('get_hunk', { review: id, file: 'n.js' });
+    await call('GET', `/reviews/${id}/rounds/1`);
+    await call('GET', `/reviews/${id}/compare?from=1&to=2`);
+  }
+  assert.equal((await call('GET', `/reviews/${ids.own}`)).review.target.base, co.git('rev-parse', 'HEAD~1'));
+  await call('GET', '/inbox');
+
+  assert.deepEqual(roots.map(treeSig), before);
+  assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
+});

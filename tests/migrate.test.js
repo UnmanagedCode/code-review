@@ -28,10 +28,10 @@ const EMPTY_GROUPS = { groups: [], retiredGroups: [], nextGroup: 1, sinceProposa
 function seed(id, { messages = [], verdicts = {}, rounds = [], submissions = [], legacy = false, noAuthor = false, current = false, ...extra } = {}) {
   const review = {
     id, project: 'app', worktree: null, author: null, status: 'open', createdAt: '2026-01-01T00:00:00.000Z', rev: 3, seq: 9, humanSeq: 0,
-    rounds: [{ n: 1, createdAt: '2026-01-01T00:00:00.000Z', submittedAt: null, ...(current ? { hunkIds: null } : {}) }, ...rounds],
+    rounds: [{ n: 1, createdAt: '2026-01-01T00:00:00.000Z', submittedAt: null, ...(current ? { hunkIds: null, sync: null } : {}) }, ...rounds],
     verdicts, threads: messages.length ? [{ id: 't1', messages }] : [],
     submissions: legacy ? submissions : submissions.map((s) => ({ kind: 'round', ...s })),
-    ...(legacy ? {} : EMPTY_GROUPS), ...(current ? { viewedFiles: {} } : {}), ...extra,
+    ...(legacy ? {} : EMPTY_GROUPS), ...(current ? { viewedFiles: {}, followBlocked: null } : {}), ...extra,
   };
   if (noAuthor) delete review.author;
   fs.mkdirSync(path.dirname(fileOf(id)), { recursive: true });
@@ -73,6 +73,23 @@ test('migration is idempotent: a second run, or a review already in the current 
   await migrateStore();
   assert.deepEqual(fs.readFileSync(fileOf('r-000000000a')), bytes);
   assert.deepEqual(stored().map((r) => r.rev), [4, 3]);
+});
+
+test('rounds and reviews that predate history-rewrite following get a null sync and followBlocked; existing ones are kept', async () => {
+  // Invariant: roundSync and followBlockedField fill only what is missing (null = not made by following a rewrite, nothing blocked), and leave a stored sync record and a blocked follow as they are.
+  const sync = { auto: true, baseRemapped: null, notFollowed: null, report: { hunks: { kept: 0, reset: 0, new: 0 }, threads: { moved: 0, drifted: 0, outdated: 0, dropped: 0 }, groups: { kept: 0, dropped: 0 } } };
+  const blocked = { code: 'BASE_BEFORE_FORK', reason: 'x', headSha: 'f'.repeat(40) };
+  seed('r-000000000a', { rounds: [{ n: 2, createdAt: '2026-01-02T00:00:00.000Z', submittedAt: null }] });
+  seed('r-000000000b', { rounds: [{ n: 2, createdAt: '2026-01-02T00:00:00.000Z', submittedAt: null, sync }], followBlocked: blocked });
+  await migrateStore();
+  const [a, b] = stored();
+  assert.deepEqual(a.rounds.map((r) => r.sync), [null, null]);
+  assert.equal(a.followBlocked, null);
+  assert.deepEqual(b.rounds.map((r) => r.sync), [null, sync]);
+  assert.deepEqual(b.followBlocked, blocked);
+  const revs = stored().map((r) => r.rev);
+  await migrateStore();
+  assert.deepEqual(stored().map((r) => r.rev), revs, 'a second run writes nothing');
 });
 
 test('anchors and past anchors with no kind become lines anchors', async () => {

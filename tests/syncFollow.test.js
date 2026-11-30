@@ -1,0 +1,308 @@
+// A range review follows a history rewrite of its branch (a sync's rebase, any rebase): detected on a read, moved to a
+// new round once, its base remapped when it names a commit, and flagged (never silently) when it cannot follow.
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { world, HUMAN, agent, editLines } from './_world.js';
+import * as reviews from '../src/reviews.js';
+import * as threads from '../src/threads.js';
+import * as store from '../src/store.js';
+import * as git from '../src/git.js';
+
+let w;
+afterEach(() => { w?.cleanup(); w = null; });
+
+const ok = (res) => { assert.equal(res.ok, true, JSON.stringify(res).slice(0, 300)); return res; };
+const at = (file, line) => ({ kind: 'lines', file, side: 'new', startLine: line });
+const paths = (res) => res.files.map((f) => f.path).sort();
+const rounds = (id) => store.read(id).rounds;
+/** Exec calls `fn` causes. */
+async function execsOf(fn) {
+  const from = w.cc.state.execCalls.length;
+  const value = await fn();
+  return { value, execs: w.cc.state.execCalls.slice(from) };
+}
+const isProbe = (b) => b.argv[0] === 'sh' && b.argv[2].includes('w=checkout');
+
+/** A worktree `feature` with commits c1 (a.js line 2), c2 (n.js), c3 (b.js line 3) on top of main. */
+async function branch() {
+  w = await world();
+  const wt = w.addWorktree();
+  const c1 = wt.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
+  const c2 = wt.commit({ 'n.js': 'n1\nn2\n' }, 'c2');
+  const c3 = wt.commit({ 'b.js': editLines({ 3: 'b-three' }, 10) }, 'c3');
+  return { wt, c1, c2, c3, fork: w.repo.git('rev-parse', 'main') };
+}
+
+/** main gains an unrelated file, then the worktree is rebased onto it (what cc's sync does when the branch has own commits). */
+function sync(wt) {
+  w.repo.commit({ 'up.txt': 'upstream\n' }, 'upstream');
+  wt.git('rebase', '-q', 'main');
+  return { head: wt.git('rev-parse', 'HEAD'), main: w.repo.git('rev-parse', 'main') };
+}
+
+/** The worktree's commit whose subject is `subject`. */
+const bySubject = (wt, subject) => wt.git('log', '--format=%H', '--grep', `^${subject}$`, '-n', '1', 'HEAD');
+
+test('a branch-base range review follows a rebase on the next get_review', async () => {
+  // Invariant: after a rebase, the first read moves the review to a new round at the new HEAD and the new fork point
+  // (only the branch's own commits), with verdicts kept by hunk id, threads re-anchored to the new round, headMoved false and synced.auto set.
+  const { wt } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  assert.equal(review.target.base, 'main');
+  const hunk = ok(await reviews.diff(review.id, { file: 'a.js' })).files[0].hunks[0].id;
+  ok(await reviews.setVerdict(review.id, hunk, 'accepted'));
+  const tid = ok(await threads.annotate(review.id, HUMAN, { anchor: at('n.js', 1), kind: 'comment', body: 'x' })).thread.id;
+  const { head, main } = sync(wt);
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.headSha, got.review.baseSha, got.review.headMoved], [2, head, main, false]);
+  assert.deepEqual(paths(got), ['a.js', 'b.js', 'n.js'], 'the upstream file is not in the range');
+  assert.equal(got.review.synced.auto, true);
+  assert.equal(got.review.synced.round, 2);
+  assert.deepEqual(got.review.synced.hunks, { kept: 1, reset: 0, new: 0 });
+  assert.equal(got.review.followBlocked, null);
+  assert.equal(got.review.counts.hunks.accepted, 1);
+  const t = store.read(review.id).threads.find((x) => x.id === tid);
+  assert.deepEqual([t.status, t.anchor.round, t.anchor.startLine], ['open', 2, 1]);
+  assert.equal(got.rounds[1].sync.auto, true);
+});
+
+test('new commits on top do not auto-follow', async () => {
+  // Invariant: a HEAD that still descends from the round's head is only "HEAD moved": no round, no sync, nothing written.
+  const { wt } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  const rev = store.read(review.id).rev;
+  wt.commit({ 'c.js': 'c\n' });
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.headMoved, got.review.synced, got.review.followBlocked], [1, true, null, null]);
+  ok(await threads.listThreads(review.id, {}));
+  ok(await reviews.listReviews({ project: 'app' }));
+  assert.equal(store.read(review.id).rev, rev);
+});
+
+test('concurrent reads after a rebase create exactly one round', async () => {
+  // Invariant: the follow is idempotent under the review lock: however many reads see the rewrite at once, one round and one sync record result.
+  const { wt } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  sync(wt);
+  const all = await Promise.all([
+    reviews.getReview(review.id), reviews.getReview(review.id), reviews.getReview(review.id),
+    reviews.listReviews({ project: 'app' }), threads.listThreads(review.id, { status: 'all' }),
+  ]);
+  all.forEach(ok);
+  assert.equal(rounds(review.id).length, 2);
+  assert.equal(rounds(review.id).filter((r) => r.sync).length, 1);
+  assert.ok(all.slice(0, 3).every((r) => r.review.round === 2), 'every read answers with the followed round');
+});
+
+test('a sha base at the fork point follows to the new fork point', async () => {
+  // Invariant: a commit base equal to the old fork point is remapped to the new one, so the range keeps only the branch's own commits.
+  const { wt, fork } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: fork }, HUMAN));
+  const { main } = sync(wt);
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual(got.review.target, { base: main });
+  assert.deepEqual(got.review.synced.baseRemapped, { from: fork, to: main });
+  assert.deepEqual(paths(got), ['a.js', 'b.js', 'n.js']);
+  assert.equal(store.read(review.id).baseLabel, main, 'a label that named the old base names the new one');
+});
+
+test('a sha base on an own commit is remapped by patch-id', async () => {
+  // Invariant: a commit base inside the branch is remapped to its rebased counterpart (same patch id), so the range is still the commits after it.
+  const { wt, c1 } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: c1 }, HUMAN));
+  assert.deepEqual(paths(ok(await reviews.getReview(review.id))), ['b.js', 'n.js']);
+  sync(wt);
+  const c1x = bySubject(wt, 'c1');
+  assert.notEqual(c1x, c1);
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.target.base, got.review.baseSha], [2, c1x, c1x]);
+  assert.deepEqual(got.review.synced.baseRemapped, { from: c1, to: c1x });
+  assert.deepEqual(paths(got), ['b.js', 'n.js']);
+});
+
+/** Rewrites the branch with c1 changed (`edits` to a.js instead of line 2 'two'), then c2 and c3 again: no commit keeps c1's patch. */
+function rewriteC1(wt, edits = { 2: 'TWO' }) {
+  wt.git('reset', '-q', '--hard', 'main');
+  wt.commit({ 'a.js': editLines(edits) }, 'c1');
+  wt.commit({ 'n.js': 'n1\nn2\n' }, 'c2');
+  wt.commit({ 'b.js': editLines({ 3: 'b-three' }, 10) }, 'c3');
+  return wt.git('rev-parse', 'HEAD');
+}
+
+test('an own-commit base changed by the rewrite blocks, visibly and once', async () => {
+  // Invariant: a commit base with no unique counterpart leaves the round in place and records followBlocked (code, reason, the HEAD it saw);
+  // a later read on the same HEAD does not retry: it costs the one PROBE a read always costs.
+  const { wt, c1 } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: c1 }, HUMAN));
+  const head = rewriteC1(wt);
+  const got = ok(await reviews.getReview(review.id));
+  assert.equal(got.review.round, 1);
+  assert.equal(got.review.headMoved, true);
+  assert.equal(got.review.followBlocked.code, 'BASE_COMMIT_REWRITTEN');
+  assert.equal(got.review.followBlocked.headSha, head);
+  assert.match(got.review.followBlocked.reason, new RegExp(c1.slice(0, 7)));
+  const rev = store.read(review.id).rev;
+  const again = await execsOf(() => reviews.getReview(review.id));
+  ok(again.value);
+  assert.equal(again.execs.length, 1);
+  assert.ok(isProbe(again.execs[0]));
+  assert.equal(store.read(review.id).rev, rev);
+});
+
+test('an upstream base older than the fork point blocks BASE_BEFORE_FORK', async () => {
+  // Invariant: a commit base on the base branch that is not the old fork point is never moved (that would change what the range means): flagged, no round.
+  w = await world();
+  const root = w.repo.git('rev-parse', 'HEAD');
+  w.repo.commit({ 'm.txt': 'm1\n' }, 'm1');
+  const wt = w.addWorktree();
+  wt.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: root }, HUMAN));
+  sync(wt);
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.followBlocked.code], [1, 'BASE_BEFORE_FORK']);
+  assert.equal(rounds(review.id).length, 1);
+});
+
+test('a deleted branch base blocks REF_UNKNOWN', async () => {
+  // Invariant: a ref base that no longer resolves when a rewrite is followed is a permanent refusal: recorded as followBlocked, and the read still answers.
+  const { wt } = await branch();
+  w.repo.git('branch', 'side', 'main');
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: 'side' }, HUMAN));
+  w.repo.git('branch', '-D', 'side');
+  sync(wt);
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.followBlocked.code], [1, 'REF_UNKNOWN']);
+});
+
+test('refresh after a blocked follow keeps the base and reports notFollowed', async () => {
+  // Invariant: a refresh over a rewrite whose base cannot follow proceeds with the fixed base, says so (synced, notFollowed) and records it on the round; the new round clears followBlocked.
+  const { wt, c1 } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: c1 }, HUMAN));
+  rewriteC1(wt);
+  assert.equal(ok(await reviews.getReview(review.id)).review.followBlocked.code, 'BASE_COMMIT_REWRITTEN');
+  const res = ok(await reviews.refreshReview(review.id, agent('s-a')));
+  assert.equal(res.synced, true);
+  assert.equal(res.notFollowed.code, 'BASE_COMMIT_REWRITTEN');
+  assert.equal(res.baseRemapped, undefined);
+  const stored = store.read(review.id);
+  assert.equal(stored.followBlocked, null);
+  assert.equal(stored.target.base, c1);
+  assert.deepEqual([stored.rounds.at(-1).sync.auto, stored.rounds.at(-1).sync.notFollowed.code], [false, 'BASE_COMMIT_REWRITTEN']);
+  const got = ok(await reviews.getReview(review.id));
+  assert.equal(got.review.synced.notFollowed.code, 'BASE_COMMIT_REWRITTEN');
+});
+
+test('manual refresh over a rewrite remaps like the auto-follow', async () => {
+  // Invariant: refresh_review run before any read follows the same plan: the commit base is remapped and the round records sync.auto false.
+  const { wt, c1 } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: c1 }, HUMAN));
+  sync(wt);
+  const c1x = bySubject(wt, 'c1');
+  const res = ok(await reviews.refreshReview(review.id, HUMAN));
+  assert.deepEqual([res.round, res.synced, res.baseRemapped], [2, true, { from: c1, to: c1x }]);
+  const last = rounds(review.id).at(-1);
+  assert.deepEqual([last.sync.auto, last.sync.baseRemapped, last.baseSha], [false, { from: c1, to: c1x }, c1x]);
+  assert.equal(store.read(review.id).target.base, c1x);
+});
+
+test('a plain refresh with no rewrite reports synced false and records no sync', async () => {
+  // Invariant: synced is only for rounds made over a rewrite; a refresh over new commits on top stores sync null.
+  const { wt } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  wt.commit({ 'c.js': 'c\n' });
+  const res = ok(await reviews.refreshReview(review.id, HUMAN));
+  assert.deepEqual([res.round, res.synced, 'baseRemapped' in res, 'notFollowed' in res], [2, false, false, false]);
+  assert.equal(rounds(review.id).at(-1).sync, null);
+});
+
+test('a thread on lines the rewrite changed goes outdated, never dropped', async () => {
+  // Invariant: a follow re-anchors like a refresh (reanchor mode): a thread whose lines a conflict resolution changed is outdated and still listed; its hunk's verdict resets.
+  const { wt } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  const hunk = ok(await reviews.diff(review.id, { file: 'a.js' })).files[0].hunks[0].id;
+  ok(await reviews.setVerdict(review.id, hunk, 'accepted'));
+  const tid = ok(await threads.annotate(review.id, HUMAN, { anchor: at('a.js', 2), kind: 'comment', body: 'about two' })).thread.id;
+  rewriteC1(wt, { 1: 'ONE', 2: 'TWO', 3: 'THREE', 4: 'FOUR', 5: 'FIVE' }); // the line and its context changed: not even drifted
+  const out = ok(await threads.listThreads(review.id, { status: 'outdated' }));
+  assert.deepEqual(out.threads.map((t) => t.id), [tid]);
+  assert.equal(out.counts.outdated, 1);
+  const stored = store.read(review.id);
+  assert.deepEqual(stored.droppedThreads, []);
+  assert.equal(stored.rounds.length, 2);
+  assert.deepEqual([stored.rounds[1].sync.report.threads.outdated, stored.rounds[1].sync.report.hunks.reset], [1, 1]);
+});
+
+test('closed and commit reviews never follow', async () => {
+  // Invariant: only open range reviews follow: a closed range review and a commit review are left byte-identical by reads after a rebase.
+  const { wt } = await branch();
+  const { review: range } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  ok(await reviews.patchReview(range.id, { status: 'closed' }));
+  const { review: commit } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', kind: 'commit' }, HUMAN));
+  const before = [store.read(range.id), store.read(commit.id)].map((r) => JSON.stringify(r));
+  sync(wt);
+  for (const id of [range.id, commit.id]) {
+    ok(await reviews.getReview(id));
+    ok(await threads.listThreads(id, { status: 'all' }));
+  }
+  ok(await reviews.listReviews({ project: 'app', status: 'all' }));
+  assert.deepEqual([store.read(range.id), store.read(commit.id)].map((r) => JSON.stringify(r)), before);
+});
+
+test('a transient failure while following serves the stale view', async (t) => {
+  // Invariant: a system that stops answering mid-follow fails nothing: the read answers the old round (headMoved true), nothing is persisted, one warning is logged; the next read follows.
+  const warn = t.mock.method(console, 'warn', () => {});
+  const { wt } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  sync(wt);
+  const rev = store.read(review.id).rev;
+  const down = { status: 502, body: { error: 'link down', code: 'SYSTEM_UNREACHABLE' } };
+  w.cc.state.execHook = (b) => (b.argv.includes('merge-base') && !b.argv.includes('--is-ancestor') ? down : null);
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.headMoved, got.review.snapshotError], [1, true, undefined]);
+  assert.equal(store.read(review.id).rev, rev);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /could not follow a history rewrite yet: .*SYSTEM_UNREACHABLE|link down/);
+  w.cc.state.execHook = null;
+  assert.equal(ok(await reviews.getReview(review.id)).review.round, 2);
+});
+
+test('a blocked follow is cleared once HEAD is back on the round\'s line', async () => {
+  // Invariant: followBlocked describes the current HEAD only: when HEAD again descends from the round's head, the flag is cleared (and a refresh that finds nothing new could not clear it).
+  const { wt, c1 } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: c1 }, HUMAN));
+  const old = wt.git('rev-parse', 'HEAD');
+  rewriteC1(wt);
+  assert.ok(ok(await reviews.getReview(review.id)).review.followBlocked);
+  wt.git('reset', '-q', '--hard', old);
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.followBlocked, got.review.round, got.review.headMoved], [null, 1, false]);
+});
+
+test('probe reports rewritten true/false/null', async () => {
+  // Invariant: PROBE's ancestry field: false while the commit is HEAD or an ancestor of it, true once it is not (or it is missing from the store), null when not asked or answered from the main checkout.
+  const { wt, c2, c3 } = await branch();
+  const place = { system: 'local', remoteId: null, path: wt.dir };
+  const ask = (ancestorOf, path = wt.dir) => git.probe(place, { path, mainPath: w.repo.dir, status: true, ancestorOf }).then((p) => p.rewritten);
+  assert.equal(await ask(c3), false);
+  assert.equal(await ask(c2), false);
+  assert.equal(await ask(''), null);
+  assert.equal(await ask('f'.repeat(40)), true);
+  assert.equal(await ask(c3, `${wt.dir}-gone`), null);
+  sync(wt);
+  assert.equal(await ask(c3), true);
+});
+
+test('patchIds pairs a rebased commit with its original and leaves a changed one unpaired', async () => {
+  // Invariant: git.patchIds gives the original and its rebase the same id, a commit whose change differs another, and no id for a sha missing from the store.
+  const { wt, c1, c2 } = await branch();
+  const place = { system: 'local', remoteId: null, path: wt.dir };
+  sync(wt);
+  const main = w.repo.git('rev-parse', 'main');
+  const head = wt.git('rev-parse', 'HEAD');
+  const ids = await git.patchIds(place, c1, main, head, 10);
+  assert.equal(ids.size, 4, 'c1, then the three rebased commits');
+  assert.equal(ids.get(bySubject(wt, 'c1')), ids.get(c1));
+  assert.notEqual(ids.get(bySubject(wt, 'c2')), ids.get(c1));
+  assert.equal((await git.patchIds(place, 'f'.repeat(40), main, head, 10)).has('f'.repeat(40)), false);
+  assert.equal((await git.patchIds(place, c2, main, head, 1)).size, 2, 'the range is capped');
+});

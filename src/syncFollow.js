@@ -3,7 +3,7 @@ import * as git from './git.js';
 import { Refusal, refuse } from './refusals.js';
 import { UNREACHABLE } from './exec.js';
 import { lookupScope } from './lookups.js';
-import { resolveTarget } from './snapshot.js';
+import { resolveTarget, buildSnapshot } from './snapshot.js';
 import { currentRound, inReview, makeEnv, viewReview } from './context.js';
 import { advanceRange } from './advance.js';
 import { errorLine } from './text.js';
@@ -11,15 +11,25 @@ import { errorLine } from './text.js';
 /** Commits of the rewritten branch searched for a sha base's counterpart (by patch id). */
 export const FOLLOW_MAX_COMMITS = 500;
 
-/** A range base that names a commit rather than a ref: it never moves by itself, so a rewrite must remap it. */
-export const isShaBase = (base) => /^[0-9a-f]{7,64}$/.test(base);
+/**
+ * Whether a range base names a commit rather than a ref: a commit never moves by itself, so a rewrite must remap it. Decided
+ * by resolution, not by shape: a branch may be named all-hex (`deadbeef`). A full-length hex name is always an object name
+ * to git; a shorter hex one is a ref when it resolves to one (one read-only exec, on the follow path only).
+ */
+async function isShaBase(place, base) {
+  if (!/^[0-9a-f]{7,64}$/.test(base)) return false;
+  if (base.length === 40 || base.length === 64) return true;
+  return (await git.refOf(place, base)) === null;
+}
 
 const SYSTEM = { kind: 'system' };
 
 // Refusals of a follow that a later read may not meet: the stale view is served and nothing is persisted.
-const TRANSIENT = [...UNREACHABLE, 'SNAPSHOT_GONE', 'CHECKOUT_GONE', 'DIFF_TOO_LARGE'];
+const TRANSIENT = [...UNREACHABLE, 'SNAPSHOT_GONE', 'CHECKOUT_GONE'];
 // Refusals of the base's resolution that no retry on the same HEAD can change: recorded as `followBlocked`.
 const PERMANENT = ['REF_UNKNOWN', 'NO_COMMON_ANCESTOR'];
+// The new round's diff over the size limit: just as final for that HEAD, so it is recorded as `followBlocked` too.
+const TOO_LARGE = 'DIFF_TOO_LARGE';
 
 const short = (sha) => sha.slice(0, 7);
 const blocked = (code, reason) => ({ blocked: { code, reason } });
@@ -33,7 +43,7 @@ const blocked = (code, reason) => ({ blocked: { code, reason } });
  */
 export async function planBase(place, review, co, newHead) {
   const B = review.target.base;
-  if (!isShaBase(B)) return { base: B, baseRemapped: null };
+  if (!(await isShaBase(place, B))) return { base: B, baseRemapped: null };
   const cur = currentRound(review);
   const rewritten = () => blocked('BASE_COMMIT_REWRITTEN', `base commit ${short(B)} has no unique counterpart after the rewrite: dropped, squashed or changed while resolving a conflict`);
   let full;
@@ -53,7 +63,7 @@ export async function planBase(place, review, co, newHead) {
   if (upstream) {
     if (await git.objectsExist(place, [cur.headSha])) return blocked('OLD_HEAD_GONE', `the review's previous head ${short(cur.headSha)} is no longer in the repository, so the old fork point is unknown`);
     if (full !== (await git.mergeBase(place, branchSha, cur.headSha))) {
-      return blocked('BASE_BEFORE_FORK', `base ${short(B)} is an upstream commit older than the fork point; keeping it would include the upstream commits the sync brought in`);
+      return blocked('BASE_NOT_FORK_POINT', `base ${short(B)} is a commit of ${co.baseBranch} other than the review's old fork point, so where it should move is unknown; keeping it would change which upstream commits the range covers`);
     }
     const to = await git.mergeBase(place, branchSha, newHead);
     if (!to) return blocked('NO_COMMON_ANCESTOR', `${co.baseBranch} shares no history with HEAD`);
@@ -96,7 +106,13 @@ export const followSync = (id, { fromHead, toHead }, scope) => inReview(id, asyn
     throw e;
   }
   if (shas.headSha !== toHead) return idle; // HEAD moved again since the read saw it: the next read follows
-  await advanceRange(review, env, co, shas, { actor: SYSTEM, sync: { auto: true, baseRemapped: plan.baseRemapped } });
+  // Built before anything changes, so a diff over the limit blocks with the review untouched.
+  let next;
+  try { next = await buildSnapshot({ kind: 'range', repo: co.place, checkout: co.place, ...shas }); } catch (e) {
+    if (e instanceof Refusal && e.code === TOO_LARGE) return block({ code: e.code, reason: `the rewritten range's diff is too large to show: ${e.message}` });
+    throw e;
+  }
+  await advanceRange(review, env, co, shas, { actor: SYSTEM, sync: { auto: true, baseRemapped: plan.baseRemapped }, next });
   if (plan.baseRemapped) remapBase(review, plan.baseRemapped);
   return { moved: true, blocked: false };
 }, scope);

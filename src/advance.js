@@ -12,12 +12,13 @@ import { bump } from './activity.js';
  * verdicts kept by hunk id or reset, threads re-anchored (`reanchor`: never dropped, outdated when lost), groups carried.
  * `actor` {kind: 'human'|'agent'|'system'}: every new round takes a seq; an agent's is also agent activity. `sync`
  * ({auto, baseRemapped, notFollowed}) marks a round made over a history rewrite and is stored with the counts as the
- * round's `sync`. Any new round clears `followBlocked`. Resolves {round, hunks, threads, groups}.
+ * round's `sync`. Any new round clears `followBlocked`. `next`: the new round's snapshot when the caller already built it
+ * (to act on its refusal before anything changes). Resolves {round, hunks, threads, groups}.
  */
-export async function advanceRange(review, env, co, shas, { actor, sync = null }) {
+export async function advanceRange(review, env, co, shas, { actor, sync = null, next: built = null }) {
   const cur = currentRound(review);
   const n = cur.n + 1;
-  const next = await buildSnapshot({ kind: 'range', repo: co.place, checkout: co.place, ...shas });
+  const next = built ?? (await buildSnapshot({ kind: 'range', repo: co.place, checkout: co.place, ...shas }));
   const nextIds = new Set(next.files.flatMap((f) => f.hunks.map((h) => h.id)));
   let prevIds = new Set();
   try { prevIds = new Set((await env.snapshot()).files.flatMap((f) => f.hunks.map((h) => h.id))); } catch (e) {

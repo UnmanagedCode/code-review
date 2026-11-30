@@ -72,7 +72,7 @@ export type DiffFile = Omit<FileState, 'hunks' | 'threads'> & {
 export interface FileSig { path: string; sig: string | null }
 
 /** Why a range review could not follow a history rewrite (docs/protocol.md → followBlocked codes). */
-export type FollowBlockedCode = 'BASE_BRANCH_GONE' | 'OLD_HEAD_GONE' | 'BASE_BEFORE_FORK' | 'BASE_COMMIT_REWRITTEN' | 'REF_UNKNOWN' | 'NO_COMMON_ANCESTOR';
+export type FollowBlockedCode = 'BASE_BRANCH_GONE' | 'OLD_HEAD_GONE' | 'BASE_NOT_FORK_POINT' | 'BASE_COMMIT_REWRITTEN' | 'REF_UNKNOWN' | 'NO_COMMON_ANCESTOR' | 'DIFF_TOO_LARGE';
 export interface BaseRemap { from: string; to: string }
 export interface NotFollowed { code: FollowBlockedCode; reason: string }
 /** What a move to a new round did to verdicts, threads and groups. */

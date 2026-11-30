@@ -389,10 +389,11 @@
                       "enum": [
                         "BASE_BRANCH_GONE",
                         "OLD_HEAD_GONE",
-                        "BASE_BEFORE_FORK",
+                        "BASE_NOT_FORK_POINT",
                         "BASE_COMMIT_REWRITTEN",
                         "REF_UNKNOWN",
-                        "NO_COMMON_ANCESTOR"
+                        "NO_COMMON_ANCESTOR",
+                        "DIFF_TOO_LARGE"
                       ]
                     },
                     "reason": {
@@ -451,10 +452,11 @@
                           "enum": [
                             "BASE_BRANCH_GONE",
                             "OLD_HEAD_GONE",
-                            "BASE_BEFORE_FORK",
+                            "BASE_NOT_FORK_POINT",
                             "BASE_COMMIT_REWRITTEN",
                             "REF_UNKNOWN",
-                            "NO_COMMON_ANCESTOR"
+                            "NO_COMMON_ANCESTOR",
+                            "DIFF_TOO_LARGE"
                           ]
                         },
                         "reason": {
@@ -920,10 +922,11 @@
                       "enum": [
                         "BASE_BRANCH_GONE",
                         "OLD_HEAD_GONE",
-                        "BASE_BEFORE_FORK",
+                        "BASE_NOT_FORK_POINT",
                         "BASE_COMMIT_REWRITTEN",
                         "REF_UNKNOWN",
-                        "NO_COMMON_ANCESTOR"
+                        "NO_COMMON_ANCESTOR",
+                        "DIFF_TOO_LARGE"
                       ]
                     },
                     "reason": {
@@ -982,10 +985,11 @@
                           "enum": [
                             "BASE_BRANCH_GONE",
                             "OLD_HEAD_GONE",
-                            "BASE_BEFORE_FORK",
+                            "BASE_NOT_FORK_POINT",
                             "BASE_COMMIT_REWRITTEN",
                             "REF_UNKNOWN",
-                            "NO_COMMON_ANCESTOR"
+                            "NO_COMMON_ANCESTOR",
+                            "DIFF_TOO_LARGE"
                           ]
                         },
                         "reason": {
@@ -2893,10 +2897,11 @@
                   "enum": [
                     "BASE_BRANCH_GONE",
                     "OLD_HEAD_GONE",
-                    "BASE_BEFORE_FORK",
+                    "BASE_NOT_FORK_POINT",
                     "BASE_COMMIT_REWRITTEN",
                     "REF_UNKNOWN",
-                    "NO_COMMON_ANCESTOR"
+                    "NO_COMMON_ANCESTOR",
+                    "DIFF_TOO_LARGE"
                   ]
                 },
                 "reason": {

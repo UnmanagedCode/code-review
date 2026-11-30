@@ -65,6 +65,9 @@ const roundSync = (review) => { for (const r of review.rounds) if (r.sync === un
 /** Gives a review that predates history-rewrite following a null `followBlocked` (nothing blocked). */
 const followBlockedField = (review) => { review.followBlocked ??= null; };
 
+/** Gives a review that predates `requestedBase` its range base as opened: no base moved before rewrites were followed. */
+const requestedBaseField = (review) => { if (review.requestedBase === undefined) review.requestedBase = review.kind === 'range' ? review.target.base : null; };
+
 const upgrade = (review) => {
   backfill(review);
   authorField(review);
@@ -77,6 +80,7 @@ const upgrade = (review) => {
   closedField(review);
   roundSync(review);
   followBlockedField(review);
+  requestedBaseField(review);
 };
 
 /**

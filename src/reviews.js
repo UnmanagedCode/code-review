@@ -104,8 +104,9 @@ export const openReview = (args, actor) => attempt(() => withLock('create', asyn
   const resolved = kind === 'uncommitted' ? null : await resolveTarget(co.place, kind, kind === 'commit' ? { sha: args.sha } : target);
   if (kind === 'commit') target.sha = resolved.headSha;
 
+  // A followed rewrite can remap a range's sha base (`target.base`): the base it was opened with still finds it.
   const same = (r) => r.status === 'open' && r.project === args.project && r.worktree === worktree && r.kind === kind
-    && r.target.base === target.base && r.target.sha === target.sha;
+    && (r.target.base === target.base || (kind === 'range' && r.requestedBase === target.base)) && r.target.sha === target.sha;
   const existing = store.list().find(same);
   if (existing) {
     const review = (await summaryById(existing.id, scope)).review;
@@ -120,7 +121,7 @@ export const openReview = (args, actor) => attempt(() => withLock('create', asyn
   const createdAt = now();
   const review = {
     id: store.newId(), project: args.project, worktree, branch, kind, target,
-    baseLabel: kind === 'range' ? target.base : null, title: '', status: 'open', createdAt, lastActivityAt: createdAt, createdBy: null,
+    baseLabel: kind === 'range' ? target.base : null, requestedBase: kind === 'range' ? target.base : null, title: '', status: 'open', createdAt, lastActivityAt: createdAt, createdBy: null,
     recipient, author: args.author ?? null, seenByHuman: actor.kind === 'human', rev: 0, seq: 0, humanSeq: 0, agentSeq: 0, lastViewedSeq: 0, nextThread: 1, nextSubmission: 1,
     rounds: [{ n: 1, ...shas, fingerprint: snap.fingerprint, hunkIds: kind === 'uncommitted' ? null : hunkIdsOf(snap.files), createdAt, submittedAt: null, sync: null }],
     verdicts: {}, viewedFiles: {}, threads: [], droppedThreads: [], submissions: [],

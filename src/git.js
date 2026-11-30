@@ -65,6 +65,8 @@ export const ARGV_BUDGET = 256 * 1024;
 const UNTRACKED_CHUNK = 100;
 
 const REF_RE = /^[A-Za-z0-9._\/@{}^~-]+$/;
+// A (possibly abbreviated) hex object name.
+const OID_RE = /^[0-9a-f]{4,64}$/;
 
 /** Throws BAD_REF unless `x` is a plain ref/sha that cannot be read as an option. */
 export function checkRef(x) {
@@ -404,6 +406,14 @@ export async function resolveCommit(place, ref) {
   }
 }
 
+/** The full ref name `name` resolves to (`refs/heads/…`, `refs/tags/…`), or null when it names no ref (an object name, or nothing). */
+export async function refOf(place, name) {
+  checkRef(name);
+  const r = await read(place, ['rev-parse', '--symbolic-full-name', name], { ok: [0, 128] });
+  const ref = r.code === 0 ? r.stdout.trim().split('\n')[0] : '';
+  return ref.startsWith('refs/') ? ref : null;
+}
+
 /** HEAD's sha, or null on an unborn branch. */
 export async function headOf(place) {
   const r = await read(place, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { ok: [0, 1] });
@@ -498,9 +508,9 @@ export async function isAncestor(place, a, b) {
   return (await read(place, ['merge-base', '--is-ancestor', a, b], { ok: [0, 1, 128] })).code === 0;
 }
 
-// $1 the checkout, $2 one commit, $3..$4 a range, $5 its commit cap. The stable patch id of $2, then of each commit of
-// the range (at most $5), as `<patch id> <commit>` lines. A merge is diffed against its first parent; a commit with no
-// diff prints no line, nor does $2 when it is missing from the store. The range's ends must resolve (exit 8 otherwise).
+// After `cd -- "$1"; shift`: $1 one commit, $2..$3 a range, $4 its commit cap. The stable patch id of $1, then of each
+// commit of the range (at most $4), as `<patch id> <commit>` lines. A merge is diffed against its first parent; a commit
+// with no diff prints no line, nor does $1 when it is missing from the store. The range's ends must resolve (exit 8 otherwise).
 const PATCH_IDS = `${CD}
 s=$1 f=$2 t=$3 n=$4
 LOG='log -p -m --first-parent --no-color --no-ext-diff --no-textconv --format=commit%x20%H'
@@ -513,6 +523,9 @@ ${GIT} $LOG --max-count="$n" "$f..$t" | ${GIT} patch-id --stable || exit 8`;
  * read-only call: Map commit -> patch id. A commit with no patch (empty, a merge with no first-parent change, or missing) is absent.
  */
 export async function patchIds(place, sha, from, to, max) {
+  // Object names only: the script passes them to git as revisions, where a leading `-` would be read as an option.
+  for (const x of [sha, from, to]) if (typeof x !== 'string' || !OID_RE.test(x)) throw new Refusal('BAD_REF', `not an object name: ${JSON.stringify(x)}`);
+  if (!Number.isInteger(max) || max < 1) throw new Refusal('INVALID_ARGUMENT', `max must be a positive integer, got ${JSON.stringify(max)}`);
   const r = await readSh(place, PATCH_IDS, [sha, from, to, String(max)]);
   const ids = new Map();
   for (const line of r.stdout.split('\n')) {

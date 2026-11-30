@@ -102,3 +102,16 @@ test('threadsAt omits group threads, in every round', () => {
   const line = thread();
   for (const n of [1, 2, 3]) assert.deepEqual(at([group, line], n).map((t) => t.id), ['t1']);
 });
+
+// Invariant: closing an outdated thread changes no past-round view; status and disposition come from resolution, and `closed` is always null.
+test('closing an outdated thread changes no past-round view', () => {
+  const t = thread({
+    status: 'outdated', resolution: null, anchor: stored(1, 5), messages: [msg(1)],
+    closed: { by: { kind: 'session', sessionId: 's', role: 'author' }, seq: 9, disposition: 'fixed' },
+  });
+  const inRound = only(at([t], 1));
+  assert.deepEqual([inRound.status, inRound.disposition, inRound.closed], ['open', null, null]);
+  const later = only(at([t], 2));
+  assert.deepEqual([later.status, later.closed], ['outdated', null]);
+  assert.equal(roundThreadView(later).closed, null);
+});

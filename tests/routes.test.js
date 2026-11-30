@@ -396,3 +396,17 @@ test('POST …/submissions/preview answers a recap and POST …/submissions forw
   assert.ok(sent.body.submission.text.includes('hello there'));
   assert.equal(store.read(id).threads[0].messages[0].body, 'hello there');
 });
+
+// Invariant: PATCH dispatches {closed} to the outdated-thread close (status stays outdated) and refuses {status} on an outdated thread, as 400.
+test('PATCH a thread: closed closes an outdated thread, status on it is refused', async () => {
+  const id = (await openReview()).review.id;
+  const note = (await req('POST', `/reviews/${id}/threads`, { anchor: { kind: 'lines', file: 'a.js', side: 'new', startLine: 10, endLine: 10 }, kind: 'comment', body: 'x' })).body.thread;
+  const wt = bindRepo(w.cc.state.worktrees.app[0].worktreePath, () => {});
+  wt.commit({ 'a.js': editLines({ 2: 'top-edit-again', 18: 'bottom-edit', 7: 'q7', 8: 'q8', 9: 'q9', 10: 'q10', 11: 'q11', 12: 'q12', 13: 'q13', 14: 'q14' }) });
+  assert.equal((await req('POST', `/reviews/${id}/refresh`)).body.threads.outdated, 1);
+  const url = `/reviews/${id}/threads/${note.id}`;
+  assert.equal((await req('PATCH', url, { status: 'resolved' })).status, 400);
+  const closed = (await req('PATCH', url, { closed: true })).body.thread;
+  assert.deepEqual([closed.status, closed.closed], ['outdated', { by: { kind: 'human' }, disposition: null }]);
+  assert.equal((await req('PATCH', url, { closed: false })).body.thread.closed, null);
+});

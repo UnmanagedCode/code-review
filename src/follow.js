@@ -1,4 +1,5 @@
 import { anchorView, locate, makeAnchor, onFile } from './anchor.js';
+import { goOutdated } from './outdated.js';
 
 /**
  * Moves each non-outdated thread to where its lines now sit in `snap`.
@@ -21,7 +22,7 @@ export async function followThreads(review, snap, mode, { renames = {}, round })
   };
   const gone = new Set();
   const lose = (t) => {
-    if (mode === 'volatile') { gone.add(t.id); report.dropped++; } else { t.status = 'outdated'; report.outdated++; }
+    if (mode === 'volatile') { gone.add(t.id); report.dropped++; } else { goOutdated(t); report.outdated++; }
   };
   for (const t of review.threads) {
     if (t.status === 'outdated' || !onFile(t.anchor)) continue;

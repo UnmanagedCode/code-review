@@ -219,19 +219,94 @@ test('resolve: the conductor only proposes on a user-opened thread, even a findi
   assert.deepEqual([onF.status, onF.resolveProposed, onF.disposition], ['open', true, null]);
 });
 
-test('resolve: neither the conductor nor the opener closes an outdated agent thread', async () => {
+// Opens a review recipient-ed to s-author, starts one thread per spec on lines 9, 10, ... (rewritten by the next commit), refreshes so
+// each goes outdated, and returns the review, the worktree and the thread ids.
+async function outdatedThreads(specs) {
   roster();
   const wt = w.addWorktree();
   wt.commit({ 'a.js': editLines({ 2: 'top-edit', 18: 'bottom-edit' }) });
   const review = await open({ recipient: 's-author' });
-  const t = ok(await say(review.id, at('a.js', 10), {}, reviewer)).thread;
-  wt.commit({ 'a.js': editLines({ 2: 'top-edit-again', 18: 'bottom-edit', 7: 'q7', 8: 'q8', 9: 'q9', 10: 'q10', 11: 'q11', 12: 'q12', 13: 'q13' }) });
+  const ids = [];
+  for (const [i, { actor = reviewer, ...extra }] of specs.entries()) ids.push(ok(await say(review.id, at('a.js', 9 + i), extra, actor)).thread.id);
+  wt.commit({ 'a.js': editLines({ 2: 'top-edit-again', 18: 'bottom-edit', 7: 'q7', 8: 'q8', 9: 'q9', 10: 'q10', 11: 'q11', 12: 'q12', 13: 'q13', 14: 'q14' }) });
   ok(await reviews.refreshReview(review.id, HUMAN));
-  const res = ok(await threads.reply(review.id, conductor, t.id, { body: 'ok', resolve: true })).thread;
-  assert.deepEqual([res.status, res.resolveProposed], ['outdated', true]);
-  const byOpener = ok(await threads.reply(review.id, reviewer, t.id, { body: 'ok', resolve: true })).thread;
-  assert.deepEqual([byOpener.status, byOpener.resolveProposed], ['outdated', true]);
-  assert.equal((await store.read(review.id)).threads.find((x) => x.id === t.id).resolution, null);
+  const stored = async (tid) => (await store.read(review.id)).threads.find((x) => x.id === tid);
+  for (const id of ids) assert.equal((await stored(id)).status, 'outdated');
+  return { review, wt, ids, stored };
+}
+
+// Invariant: the opener and the conductor close an outdated agent thread into `closed`, and status, resolution and disposition stay as they were (past-round views read them).
+test('resolve: the opener and the conductor close an outdated agent thread into closed, leaving status and resolution alone', async () => {
+  const { review, ids: [a, b, f1, f2], stored } = await outdatedThreads([{}, {}, { kind: 'finding', severity: 'major' }, { kind: 'finding', severity: 'minor' }]);
+  const byConductor = ok(await threads.reply(review.id, conductor, a, { body: 'ok', resolve: true })).thread;
+  assert.deepEqual([byConductor.status, byConductor.resolveProposed, byConductor.closed.by.sessionId], ['outdated', false, 's-cond']);
+  const byOpener = ok(await threads.reply(review.id, reviewer, b, { body: 'ok', resolve: true })).thread;
+  assert.deepEqual([byOpener.status, byOpener.resolveProposed, byOpener.closed.by.sessionId], ['outdated', false, 's-rev']);
+  for (const id of [a, b]) assert.deepEqual([(await stored(id)).resolution, (await stored(id)).disposition], [null, null]);
+  assert.equal(codeOf(await threads.reply(review.id, reviewer, f1, { body: 'done', resolve: true })), 'INVALID_ARGUMENT');
+  assert.equal((await stored(f1)).messages.length, 1);
+  assert.equal((await stored(f1)).closed, null);
+  const fixed = ok(await threads.reply(review.id, reviewer, f2, { body: 'done', resolve: true, disposition: 'fixed' })).thread;
+  assert.deepEqual([fixed.status, fixed.closed.disposition, fixed.disposition], ['outdated', 'fixed', null]);
+  assert.equal((await stored(f2)).disposition, null);
+});
+
+// Invariant: an agent never overrides a human's close; on a user-opened or already closed outdated thread it only proposes.
+test('resolve: on a user-opened or already closed outdated thread an agent only proposes', async () => {
+  const { review, ids: [mine, theirs], stored } = await outdatedThreads([{ actor: HUMAN }, {}]);
+  const onMine = ok(await threads.reply(review.id, conductor, mine, { body: 'ok', resolve: true })).thread;
+  assert.deepEqual([onMine.resolveProposed, onMine.closed], [true, null]);
+  ok(await threads.patchThread(review.id, theirs, { closed: true }));
+  const onTheirs = ok(await threads.reply(review.id, reviewer, theirs, { body: 'ok', resolve: true })).thread;
+  assert.equal(onTheirs.closed.by.kind, 'human');
+  assert.equal(onTheirs.resolveProposed, true);
+  assert.equal((await stored(theirs)).closed.by.kind, 'human');
+});
+
+// Invariant: the human's close and reopen of an outdated thread write only `closed` (never status, resolution or disposition), clear a proposal, and leave nothing unread.
+test('close: the human closes and reopens an outdated thread; status, resolution and disposition never change', async () => {
+  const { review, ids: [c, f], stored } = await outdatedThreads([{}, { kind: 'finding', severity: 'major' }]);
+  ok(await threads.reply(review.id, author, c, { body: 'fixed', resolve: true }));
+  assert.equal((await stored(c)).resolveProposed, true);
+  const closedC = ok(await threads.patchThread(review.id, c, { closed: true })).thread;
+  assert.deepEqual([closedC.status, closedC.closed, closedC.resolveProposed, closedC.unread], ['outdated', { by: { kind: 'human' }, disposition: null }, false, 0]);
+  assert.equal(codeOf(await threads.patchThread(review.id, f, { closed: true })), 'INVALID_ARGUMENT');
+  assert.equal((await stored(f)).closed, null);
+  const closedF = ok(await threads.patchThread(review.id, f, { closed: true, disposition: 'dismissed' })).thread;
+  assert.deepEqual([closedF.status, closedF.closed.disposition, closedF.disposition], ['outdated', 'dismissed', null]);
+  for (const id of [c, f]) assert.deepEqual([(await stored(id)).resolution, (await stored(id)).disposition, (await stored(id)).status], [null, null, 'outdated']);
+  const reopened = ok(await threads.patchThread(review.id, f, { closed: false })).thread;
+  assert.deepEqual([reopened.status, reopened.closed, reopened.resolveProposed], ['outdated', null, false]);
+});
+
+// Invariant: the PATCH dispatch refuses the wrong key for the thread's liveness, both keys and a non-boolean closed, and writes nothing (seq stays).
+test('patchThread refuses closed on a live thread, status on an outdated one, both keys and a non-boolean closed, writing nothing', async () => {
+  const { review, ids: [o] } = await outdatedThreads([{}]);
+  const live = ok(await say(review.id, at('a.js', 2))).thread.id;
+  const seq = async () => (await store.read(review.id)).seq;
+  const before = await seq();
+  assert.equal(codeOf(await threads.patchThread(review.id, live, { closed: true })), 'INVALID_ARGUMENT');
+  assert.equal(codeOf(await threads.patchThread(review.id, o, { status: 'resolved' })), 'INVALID_ARGUMENT');
+  assert.equal(codeOf(await threads.patchThread(review.id, o, { status: 'open', closed: true })), 'INVALID_ARGUMENT');
+  assert.equal(codeOf(await threads.patchThread(review.id, o, { closed: 'yes' })), 'INVALID_ARGUMENT');
+  assert.equal(await seq(), before);
+});
+
+// Invariant: a closed outdated thread contributes no unread to the review, file state or inbox, even after a later agent reply; the unclosed one does.
+test('a closed outdated thread adds no unread: summary, file state and inbox', async () => {
+  const inbox = await import('../src/inbox.js');
+  const { review, ids: [t] } = await outdatedThreads([{}]);
+  const counts = async () => {
+    const detail = ok(await reviews.diff(review.id, {}));
+    const item = ok(await inbox.listInbox()).reviews.find((r) => r.id === review.id);
+    return [ok(await reviews.getReview(review.id)).review.unread, detail.files[0].unread, item.unread];
+  };
+  assert.deepEqual(await counts(), [1, 1, 1]);
+  ok(await threads.patchThread(review.id, t, { closed: true }));
+  assert.deepEqual(await counts(), [0, 0, 0]);
+  const later = ok(await threads.reply(review.id, reviewer, t, { body: 'more' })).thread;
+  assert.equal(later.unread, 0);
+  assert.deepEqual(await counts(), [0, 0, 0]);
 });
 
 test('disposition is refused unless the conductor or the finding\'s opener resolves it, and nothing is posted', async () => {

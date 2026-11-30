@@ -114,7 +114,8 @@ export function ThreadCard({ thread, dropped = false, showLocation = false, unpl
         <Badge variant={thread.status === 'open' ? 'warning' : 'secondary'}>{thread.status}</Badge>
         {/* A proposed resolution has its own chip and banner below. */}
         {thread.state && thread.state !== 'verify-resolution' && <ThreadStateChip state={thread.state} />}
-        {thread.disposition && <Badge variant="success">{thread.disposition}</Badge>}
+        {thread.closed && <Badge variant="secondary">closed</Badge>}
+        {(outdated ? thread.closed?.disposition : thread.disposition) && <Badge variant="success">{outdated ? thread.closed?.disposition : thread.disposition}</Badge>}
         {thread.anchor.kind === 'lines' && thread.anchor.drifted && <Badge variant="info" title="Found again by its surrounding context">re-anchored by context</Badge>}
         {walked >= 0 && <span className="text-xs text-muted-foreground">thread {walked + 1} of {nav.threads.order.length}</span>}
         {thread.unread > 0 && <Badge variant="default">{thread.unread} unread</Badge>}
@@ -129,8 +130,8 @@ export function ThreadCard({ thread, dropped = false, showLocation = false, unpl
       {note}
       {dropped && <p className="text-xs text-muted-foreground">dropped: {thread.anchor.kind === 'lines' ? 'its lines changed' : 'its file left the diff'}</p>}
       {outdated && <p className="text-xs text-muted-foreground">{wasAt(thread)}</p>}
-      {thread.resolveProposed && thread.status === 'open' && (
-        <Alert variant="info"><AlertDescription>An agent proposes resolving this thread.</AlertDescription></Alert>
+      {thread.resolveProposed && (thread.status === 'open' || (outdated && !thread.closed)) && (
+        <Alert variant="info"><AlertDescription>{outdated ? 'An agent proposes closing this outdated thread.' : 'An agent proposes resolving this thread.'}</AlertDescription></Alert>
       )}
       <ol className="flex flex-col gap-2">
         {thread.messages.map((m) => (

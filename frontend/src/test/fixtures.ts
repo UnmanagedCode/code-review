@@ -47,7 +47,7 @@ export const linesAnchor = (over: Partial<LinesAnchor> = {}): LinesAnchor => ({
 });
 
 export const thread = (over: Partial<Thread> = {}): Thread => ({
-  id: 't-1', kind: 'comment', severity: null, status: 'open', state: null, disposition: null, resolveProposed: false,
+  id: 't-1', kind: 'comment', severity: null, status: 'open', state: null, disposition: null, resolveProposed: false, closed: null,
   anchor: linesAnchor(),
   openedBy: HUMAN, unread: 0, messages: [message()], ...over,
 });

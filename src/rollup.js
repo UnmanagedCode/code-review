@@ -7,8 +7,8 @@ import { agentActivity } from './overview.js';
 
 export const verdictOf = (review, hunkId) => review.verdicts[hunkId]?.verdict ?? 'pending';
 
-/** Non-human messages the human has not read yet. */
-export const unreadOf = (t) => t.messages.filter((m) => m.author.kind !== 'human' && m.seq > t.humanReadSeq).length;
+/** Non-human messages the human has not read yet; a closed outdated thread has nothing unread. */
+export const unreadOf = (t) => (t.closed ? 0 : t.messages.filter((m) => m.author.kind !== 'human' && m.seq > t.humanReadSeq).length);
 
 export const tally = (threads) => ({
   open: threads.filter((t) => t.status === 'open').length,
@@ -97,6 +97,7 @@ export function summarize(review, files, live) {
 export function threadViewWith(t, state) {
   return {
     id: t.id, kind: t.kind, severity: t.severity, status: t.status, state, disposition: t.disposition,
+    closed: t.closed ? { by: t.closed.by, disposition: t.closed.disposition } : null,
     resolveProposed: t.resolveProposed, anchor: anchorView(t.anchor),
     openedBy: t.openedBy, unread: unreadOf(t),
     messages: t.messages.map((m) => ({

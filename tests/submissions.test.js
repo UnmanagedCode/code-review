@@ -661,3 +661,20 @@ test('a committed review preview counts hunks and lists each pending one with it
   assert.deepEqual(recap.hunks, { accepted: 1, rejected: 0, pending: 1 });
   assert.deepEqual(recap.undecided, [{ id: h2.id, path: 'a.js', side: 'new', line: h2.newStart }]);
 });
+
+// Invariant: a human close of an outdated thread is new human activity that the next round prompt carries as `outdated, closed (disposition)`, and a reopen is carried as `outdated, reopened`.
+test('a human close of an outdated thread is sent in the next round, and so is a reopen', async () => {
+  const { wt, review } = await twoHunks();
+  const f = ok(await threads.annotate(review.id, author, { anchor: at('a.js', 10), kind: 'finding', severity: 'major', body: 'x' })).thread;
+  await deliver(review.id);
+  wt.commit({ 'a.js': editLines({ 2: 'top-edit-again', 18: 'bottom-edit', 7: 'q7', 8: 'q8', 9: 'q9', 10: 'q10', 11: 'q11', 12: 'q12', 13: 'q13', 14: 'q14' }) });
+  ok(await reviews.refreshReview(review.id, HUMAN));
+  assert.equal(store.read(review.id).threads[0].status, 'outdated');
+  ok(await threads.patchThread(review.id, f.id, { closed: true, disposition: 'fixed' }));
+  const closed = ok(await submissions.composeSubmission(review.id)).submission;
+  assert.ok(closed.text.includes('outdated, closed (fixed)'), closed.text);
+  ok(await submissions.recordResult(review.id, closed.id, { ok: true }));
+  ok(await threads.patchThread(review.id, f.id, { closed: false }));
+  const reopened = ok(await submissions.composeSubmission(review.id)).submission;
+  assert.ok(reopened.text.includes('outdated, reopened'), reopened.text);
+});

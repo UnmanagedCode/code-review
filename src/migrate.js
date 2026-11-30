@@ -1,5 +1,6 @@
 import * as store from './store.js';
 import { Refusal } from './refusals.js';
+import { carriedClose } from './outdated.js';
 
 // Every wall-clock stamp a stored review carries; ISO strings, so the latest is the string max.
 const stamps = (review) => [
@@ -53,6 +54,11 @@ const viewedFilesField = (review) => { review.viewedFiles ??= {}; };
 /** Gives a round stored before hunk ids were kept a null `hunkIds` (the inbox then shows no hunk tally for it). */
 const roundHunkIds = (review) => { for (const r of review.rounds) r.hunkIds ??= null; };
 
+/** Gives every thread that predates `closed` one: a resolved thread that went outdated keeps its resolution as its close; any other gets null. */
+const closedField = (review) => {
+  for (const t of review.threads) if (t.closed === undefined) t.closed = t.status === 'outdated' && t.resolution ? carriedClose(t) : null;
+};
+
 const upgrade = (review) => {
   backfill(review);
   authorField(review);
@@ -62,6 +68,7 @@ const upgrade = (review) => {
   lastViewed(review);
   viewedFilesField(review);
   roundHunkIds(review);
+  closedField(review);
 };
 
 /**

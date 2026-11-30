@@ -520,3 +520,16 @@ test('a refresh that drops a group without adding any hunk still offers Guide me
   assert.deepEqual([res.groups, res.hunks.new], [{ kept: 1, dropped: 1 }, 0]);
   assert.deepEqual((await s.view()).guide.guideMe, { offered: true, noGroups: false, droppedGroups: 1, newUngrouped: 0 });
 });
+
+// Invariant: retiring a group sends its resolved thread outdated closed (its resolution carried), via the same goOutdated as a refresh.
+test('a resolved thread of a retired group goes outdated closed', async () => {
+  const s = await setup();
+  await s.propose([s.spec('one', 'a1', 'a2'), s.spec('two', 'f', 'c')]);
+  const t = ok(await note(s.id, 'g2', HUMAN, 'question')).thread;
+  ok(await threads.setThreadStatus(s.id, t.id, { status: 'resolved' }));
+  const resolution = store.read(s.id).threads.find((x) => x.id === t.id).resolution;
+  s.wt.commit({ 'f.js': 'f1\nchanged\n' });
+  ok(await reviews.refreshReview(s.id, HUMAN));
+  const after = store.read(s.id).threads.find((x) => x.id === t.id);
+  assert.deepEqual([after.status, after.closed], ['outdated', { by: resolution.by, seq: resolution.seq, disposition: null }]);
+});

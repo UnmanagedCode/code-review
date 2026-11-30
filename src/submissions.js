@@ -23,7 +23,9 @@ function activeThreads(review, since, skipId = null) {
     if (!newMsg && !humanChangedStatus(t, since)) continue;
     const latest = human[human.length - 1];
     const note = latest ? latest.body.split('\n')[0] : '';
-    const state = t.status === 'open' ? 'reopened' : `${t.status}${t.disposition ? ` (${t.disposition})` : ''}`;
+    const state = t.status === 'open' ? 'reopened'
+      : t.status === 'outdated' ? `outdated, ${t.closed ? `closed${t.closed.disposition ? ` (${t.closed.disposition})` : ''}` : 'reopened'}`
+        : `${t.status}${t.disposition ? ` (${t.disposition})` : ''}`;
     out.push({ ...placeOf(t), note: humanChangedStatus(t, since) ? `${state}${note ? ` — ${note}` : ''}` : note });
   }
   return out;

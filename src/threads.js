@@ -28,9 +28,12 @@ function findThread(review, tid) {
   throw new Refusal('THREAD_UNKNOWN', `unknown thread: ${tid}`);
 }
 
-// The conductor and a thread's opening agent close an agent-opened thread. Only an open thread closes: an agent never overrides a human's close, and an outdated thread is frozen.
+// The conductor and a thread's opening agent close an agent-opened thread. Only an open thread, or an outdated one not yet
+// closed, closes: an agent never overrides a human's close. An outdated thread closes into `closed` and keeps its status,
+// resolution and disposition, which past-round views read.
 const closer = (thread, actor) => isConductorProject(actor.project) || thread.openedBy.sessionId === actor.sessionId;
-const mayClose = (thread, actor) => thread.status === 'open' && thread.openedBy.kind === 'session' && closer(thread, actor);
+const closable = (t) => t.status === 'open' || (t.status === 'outdated' && !t.closed);
+const mayClose = (thread, actor) => closable(thread) && thread.openedBy.kind === 'session' && closer(thread, actor);
 
 // Annotated files are always in the diff, so the binary decision never needs their content.
 const noContent = async () => null;
@@ -144,7 +147,7 @@ export function startThread(review, actor, built, fields) {
   const first = message(review, actor, body);
   const thread = {
     id: `t${review.nextThread++}`, kind, severity: kind === 'finding' ? severity : null, status: 'open', disposition: null,
-    resolution: null, resolveProposed: false, statusSeq: first.seq, openedBy: first.author, anchor: built, pastAnchors: [],
+    resolution: null, closed: null, resolveProposed: false, statusSeq: first.seq, openedBy: first.author, anchor: built, pastAnchors: [],
     humanReadSeq: actor.kind === 'human' ? first.seq : 0, createdAt: now(), messages: [first],
   };
   review.threads.push(thread);
@@ -181,11 +184,15 @@ export const reply = (id, actor, tid, { body, resolve = false, disposition }) =>
   const msg = message(review, actor, body);
   if (actor.kind === 'human') thread.humanReadSeq = msg.seq;
   else if (closes) {
-    thread.status = 'resolved';
-    thread.resolution = { by: msg.author, seq: msg.seq };
+    const disp = thread.kind === 'finding' ? disposition : null;
     thread.statusSeq = msg.seq;
     thread.resolveProposed = false;
-    thread.disposition = thread.kind === 'finding' ? disposition : null;
+    if (thread.status === 'outdated') thread.closed = { by: msg.author, seq: msg.seq, disposition: disp };
+    else {
+      thread.status = 'resolved';
+      thread.resolution = { by: msg.author, seq: msg.seq };
+      thread.disposition = disp;
+    }
   } else if (resolve) {
     msg.proposeResolve = true;
     thread.resolveProposed = true;
@@ -199,7 +206,7 @@ export const setThreadStatus = (id, tid, { status, disposition } = {}) => attemp
   assertOpen(review);
   const thread = findThread(review, tid);
   if (!['resolved', 'open'].includes(status)) throw invalid('status must be resolved or open');
-  if (thread.status === 'outdated') throw invalid('an outdated thread cannot change status');
+  if (thread.status === 'outdated') throw invalid('an outdated thread does not change status: close or reopen it instead');
   if (status === 'resolved' && thread.kind === 'finding' && !DISPOSITIONS.includes(disposition)) {
     throw invalid(`resolving a finding needs a disposition: ${DISPOSITIONS.join(', ')}`);
   }
@@ -218,6 +225,29 @@ export const setThreadStatus = (id, tid, { status, disposition } = {}) => attemp
   }
   return { ok: true, thread: threadView(review, thread), fileSig: await sigAfterWrite(review, env, thread) };
 }));
+
+/** Human-only: close (a finding needs a disposition) or reopen an outdated thread. Its status, resolution and disposition stay as they are. */
+export const setClosed = (id, tid, { closed, disposition } = {}) => attempt(() => inReview(id, async (review, env) => {
+  assertOpen(review);
+  const thread = findThread(review, tid);
+  if (typeof closed !== 'boolean') throw invalid('closed must be true or false');
+  if (thread.status !== 'outdated') throw invalid('only an outdated thread closes: resolve it instead');
+  const finding = thread.kind === 'finding';
+  if (closed && finding && !DISPOSITIONS.includes(disposition)) throw invalid(`closing a finding needs a disposition: ${DISPOSITIONS.join(', ')}`);
+  const seq = bump(review);
+  review.humanSeq = seq;
+  thread.statusSeq = seq;
+  thread.resolveProposed = false;
+  thread.humanReadSeq = seq;
+  thread.closed = closed ? { by: { kind: 'human' }, seq, disposition: finding ? disposition : null } : null;
+  return { ok: true, thread: threadView(review, thread), fileSig: await sigAfterWrite(review, env, thread) };
+}));
+
+/** The thread PATCH: `closed` closes or reopens an outdated thread, `status` resolves or reopens a live one. */
+export const patchThread = (id, tid, body = {}) => {
+  if (body.status !== undefined && body.closed !== undefined) return attempt(() => { throw invalid('send status or closed, not both'); });
+  return body.closed !== undefined ? setClosed(id, tid, body) : setThreadStatus(id, tid, body);
+};
 
 /** Marks one thread, or (no threadId) the whole review, as read by the human. */
 export const markRead = (id, { threadId } = {}) => attempt(async () => {

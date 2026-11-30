@@ -482,6 +482,45 @@ try {
     assert.deepEqual(errors, []);
   }, { headless: true, viewport: { width: 1400, height: 900 } });
 
+  // 12d: closing an outdated thread moves it from Needs attention to Closed (its row reads `closed`, the tab badge drops by one);
+  // Reopen puts it back, so later steps see the seeded state.
+  await withPage(async (page) => {
+    const errors = watchErrors(page);
+    const shot = shotter(page);
+    const { outdatedThreads } = await world.call('GET', `reviews/${range}`);
+    const question = outdatedThreads.find((t) => t.kind === 'question');
+    assert.ok(question, 'the seeded outdated question');
+    const threadsTab = page.getByRole('tablist', { name: 'Review pane' }).getByRole('tab', { name: /^Threads/ });
+    const outdatedTab = page.getByRole('tab', { name: /^Outdated/ });
+    const badge = async () => Number((await outdatedTab.textContent()).replace(/\D/g, ''));
+    await page.goto(q({ review: range, file: 'a.js' }));
+    await threadsTab.click();
+    await outdatedTab.click();
+    const before = await badge();
+    await page.getByRole('region', { name: 'Needs attention' }).waitFor();
+    await shot('12d-outdated-needs-attention');
+    await page.goto(q({ review: range, file: 'a.js', thread: question.id }));
+    await threadsTab.click();
+    await outdatedTab.click();
+    await page.getByRole('article').getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('region', { name: 'Closed' }).waitFor();
+    assert.equal(await badge(), before - 1, 'the Outdated badge counts only threads needing attention');
+    await page.getByRole('article').getByText('closed', { exact: true }).waitFor();
+    await shot('12d-outdated-closed');
+    await page.goto(q({ review: range, file: 'a.js' }));
+    await threadsTab.click();
+    await outdatedTab.click();
+    await page.getByRole('button', { name: /^closed: a\.js#L3–L4 — / }).waitFor();
+    await shot('12d-outdated-closed-row');
+    await page.goto(q({ review: range, file: 'a.js', thread: question.id }));
+    await threadsTab.click();
+    await outdatedTab.click();
+    await page.getByRole('article').getByRole('button', { name: 'Reopen' }).click();
+    await page.getByRole('region', { name: 'Needs attention' }).waitFor();
+    assert.equal(await badge(), before, 'reopening restores the badge');
+    assert.deepEqual(errors, []);
+  }, { headless: true, viewport: { width: 1400, height: 900 } });
+
   // 13b. cc steers an open frame onto a thread link of another review: replaceState + popstate, no reload.
   await withPage(async (page) => {
     const errors = watchErrors(page);

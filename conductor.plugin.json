@@ -377,6 +377,168 @@
                 "unsent": {
                   "type": "boolean",
                   "description": "True until the first round is delivered, then while there is human activity newer than the last delivered round."
+                },
+                "followBlocked": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "BASE_BRANCH_GONE",
+                        "OLD_HEAD_GONE",
+                        "BASE_NOT_FORK_POINT",
+                        "BASE_COMMIT_REWRITTEN",
+                        "REF_UNKNOWN",
+                        "NO_COMMON_ANCESTOR",
+                        "DIFF_TOO_LARGE"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "headSha": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "headSha"
+                  ],
+                  "additionalProperties": false
+                },
+                "synced": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "round": {
+                      "type": "integer"
+                    },
+                    "auto": {
+                      "type": "boolean"
+                    },
+                    "baseRemapped": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "notFollowed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "BASE_BRANCH_GONE",
+                            "OLD_HEAD_GONE",
+                            "BASE_NOT_FORK_POINT",
+                            "BASE_COMMIT_REWRITTEN",
+                            "REF_UNKNOWN",
+                            "NO_COMMON_ANCESTOR"
+                          ]
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "reason"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "hunks": {
+                      "type": "object",
+                      "properties": {
+                        "kept": {
+                          "type": "integer"
+                        },
+                        "reset": {
+                          "type": "integer"
+                        },
+                        "new": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kept",
+                        "reset",
+                        "new"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "threads": {
+                      "type": "object",
+                      "properties": {
+                        "moved": {
+                          "type": "integer"
+                        },
+                        "drifted": {
+                          "type": "integer"
+                        },
+                        "outdated": {
+                          "type": "integer"
+                        },
+                        "dropped": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "moved",
+                        "drifted",
+                        "outdated",
+                        "dropped"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "groups": {
+                      "type": "object",
+                      "properties": {
+                        "kept": {
+                          "type": "integer"
+                        },
+                        "dropped": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kept",
+                        "dropped"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "round",
+                    "auto",
+                    "baseRemapped",
+                    "notFollowed",
+                    "hunks",
+                    "threads",
+                    "groups"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -408,7 +570,9 @@
                 "groups",
                 "lastSubmission",
                 "link",
-                "unsent"
+                "unsent",
+                "followBlocked",
+                "synced"
               ],
               "additionalProperties": false
             },
@@ -425,7 +589,7 @@
       },
       {
         "name": "get_review",
-        "description": "Rollup: target, round, per-file hunk verdicts and thread counts, mergeBlockers, the round's groups and its ungrouped hunks.",
+        "description": "Rollup: target, round, per-file hunk verdicts and thread counts, mergeBlockers, the round's groups and its ungrouped hunks. An open range review follows a sync or rebase of its branch by itself (`synced`), or says why it cannot (`followBlocked`).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -745,6 +909,168 @@
                 "unsent": {
                   "type": "boolean",
                   "description": "True until the first round is delivered, then while there is human activity newer than the last delivered round."
+                },
+                "followBlocked": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "BASE_BRANCH_GONE",
+                        "OLD_HEAD_GONE",
+                        "BASE_NOT_FORK_POINT",
+                        "BASE_COMMIT_REWRITTEN",
+                        "REF_UNKNOWN",
+                        "NO_COMMON_ANCESTOR",
+                        "DIFF_TOO_LARGE"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "headSha": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "reason",
+                    "headSha"
+                  ],
+                  "additionalProperties": false
+                },
+                "synced": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "round": {
+                      "type": "integer"
+                    },
+                    "auto": {
+                      "type": "boolean"
+                    },
+                    "baseRemapped": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "notFollowed": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "BASE_BRANCH_GONE",
+                            "OLD_HEAD_GONE",
+                            "BASE_NOT_FORK_POINT",
+                            "BASE_COMMIT_REWRITTEN",
+                            "REF_UNKNOWN",
+                            "NO_COMMON_ANCESTOR"
+                          ]
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "reason"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "hunks": {
+                      "type": "object",
+                      "properties": {
+                        "kept": {
+                          "type": "integer"
+                        },
+                        "reset": {
+                          "type": "integer"
+                        },
+                        "new": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kept",
+                        "reset",
+                        "new"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "threads": {
+                      "type": "object",
+                      "properties": {
+                        "moved": {
+                          "type": "integer"
+                        },
+                        "drifted": {
+                          "type": "integer"
+                        },
+                        "outdated": {
+                          "type": "integer"
+                        },
+                        "dropped": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "moved",
+                        "drifted",
+                        "outdated",
+                        "dropped"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "groups": {
+                      "type": "object",
+                      "properties": {
+                        "kept": {
+                          "type": "integer"
+                        },
+                        "dropped": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kept",
+                        "dropped"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "round",
+                    "auto",
+                    "baseRemapped",
+                    "notFollowed",
+                    "hunks",
+                    "threads",
+                    "groups"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -776,7 +1102,9 @@
                 "groups",
                 "lastSubmission",
                 "link",
-                "unsent"
+                "unsent",
+                "followBlocked",
+                "synced"
               ],
               "additionalProperties": false
             },
@@ -2457,7 +2785,7 @@
       },
       {
         "name": "refresh_review",
-        "description": "Re-snapshot after committing fixes. Unchanged hunks keep their verdicts and changed ones reset to pending. Threads follow their lines or go outdated. Groups whose hunks all survive carry over; others are dropped. Not for commit reviews.",
+        "description": "Re-snapshot after committing fixes. Unchanged hunks keep their verdicts and changed ones reset to pending. Threads follow their lines or go outdated. Groups whose hunks all survive carry over; others are dropped. When history was rewritten under the round (a sync or rebase), a commit base is remapped as the automatic follow remaps it, or kept (`notFollowed` says why). Not for commit reviews.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2537,6 +2865,49 @@
               "required": [
                 "kept",
                 "dropped"
+              ],
+              "additionalProperties": false
+            },
+            "synced": {
+              "type": "boolean"
+            },
+            "baseRemapped": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            },
+            "notFollowed": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "BASE_BRANCH_GONE",
+                    "OLD_HEAD_GONE",
+                    "BASE_NOT_FORK_POINT",
+                    "BASE_COMMIT_REWRITTEN",
+                    "REF_UNKNOWN",
+                    "NO_COMMON_ANCESTOR"
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "reason"
               ],
               "additionalProperties": false
             }

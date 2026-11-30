@@ -78,7 +78,7 @@ test('a review that names an author shows the author’s session label; one with
   expect(screen.queryByText(/Author/)).toBeNull();
 });
 
-const rounds2 = [1, 2].map((n) => ({ n, headSha: String(n).repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }));
+const rounds2 = [1, 2].map((n) => ({ n, headSha: String(n).repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }));
 const menuItems = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('button', { name: 'Review actions' }));
   return screen.findAllByRole('menuitem');

@@ -1902,6 +1902,50 @@ try {
     assert.deepEqual(errors, []);
   }, { headless: true, viewport: { width: 390, height: 844 } });
 
+  // 25. A branch rewritten under its range review (a sync's rebase): opening the review follows it, says so once per round,
+  // and History marks the round; a rewrite the review cannot follow is flagged in the list and in the review.
+  const rewritten = await world.rewrites();
+  await withPage(async (page) => {
+    const errors = watchErrors(page);
+    const shot = shotter(page);
+    const notice = page.getByRole('alert', { name: 'Branch synced' });
+    await page.goto(q({ worktree: 'synced' }));
+    const row = page.getByRole('link', { name: /Synced branch/ });
+    await row.waitFor();
+    assert.equal(await row.getByText('HEAD moved').count(), 0, 'the list read followed the rebase: nothing left to refresh');
+    await row.click();
+    await notice.waitFor();
+    assert.match(await notice.textContent(), /Branch synced — moved to round 2/);
+    assert.match(await notice.textContent(), /Hunks 1 kept, 0 reset, 0 new/);
+    assert.match(await notice.textContent(), /Base [0-9a-f]{7} → [0-9a-f]{7}\./);
+    assert.equal(await page.getByText(/HEAD moved/).count(), 0, 'no HEAD-moved cue once followed');
+    await shot('25-synced-notice');
+    await page.getByRole('button', { name: 'Dismiss sync notice' }).click();
+    await notice.waitFor({ state: 'detached' });
+    await page.getByRole('tablist', { name: 'Review pane' }).getByRole('tab', { name: 'History' }).click();
+    const current = page.getByRole('navigation', { name: 'History' }).getByRole('link', { name: /^Round 2 \(current\)/ });
+    await current.getByText('synced').waitFor();
+    assert.equal(await page.getByRole('navigation', { name: 'History' }).getByRole('link', { name: /^Round 1 · / }).getByText('synced').count(), 0);
+    assert.equal(await notice.count(), 0, 'a dismissed notice stays dismissed for its round');
+    await shot('25-synced-history');
+
+    await page.goto(q({ worktree: 'blocked' }));
+    const blockedRow = page.getByRole('link', { name: /Rewritten base/ });
+    await blockedRow.getByText('Sync not followed').waitFor();
+    await shot('25-blocked-row');
+    await blockedRow.click();
+    const banner = page.getByRole('alert', { name: 'Sync not followed' });
+    await banner.waitFor();
+    assert.match(await banner.textContent(), /has no unique counterpart after the rewrite/);
+    assert.equal(await page.getByText(/HEAD moved — Refresh available/).count(), 0, 'the banner replaces the HEAD-moved cue');
+    await shot('25-blocked-banner');
+    await banner.getByRole('button', { name: 'Refresh' }).click();
+    await page.getByRole('alert', { name: 'Branch synced' }).getByText(/Base kept: the range includes upstream changes/).waitFor();
+    await banner.waitFor({ state: 'detached' });
+    await shot('25-blocked-refreshed');
+    assert.deepEqual(errors, []);
+  }, { headless: true, viewport: { width: 1280, height: 800 } });
+
   console.log('golden path ok');
 } finally {
   await world.close();

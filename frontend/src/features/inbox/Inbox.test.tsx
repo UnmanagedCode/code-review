@@ -62,6 +62,7 @@ test('every Needs-you row states a reason, including legacy rows', async () => {
   const codes = [
     ['threads', { threadStates: states({ awaitingHuman: 1 }) }, '1 need you'],
     ['send-failed', {}, 'send failed'],
+    ['sync-blocked', {}, 'sync not followed'],
     ['send-pending', {}, 'send unconfirmed'],
     ['hunks', { hunks: { pending: 1, accepted: 0, rejected: 0 } }, '1 hunk undecided'],
     ['groups', { groupsPending: 1 }, '1 group to decide'],

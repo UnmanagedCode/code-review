@@ -181,7 +181,7 @@ describe('menu', () => {
 
   const WORKTREES: Record<string, (string | null)[]> = { app: [null, 'feature', 'other-wt'], other: [null] };
   const detail = (id: string, title: string) => ({
-    review: review({ id, title }), files: [fileState({ path: 'a.js' })], rounds: [{ n: 1, headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }],
+    review: review({ id, title }), files: [fileState({ path: 'a.js' })], rounds: [{ n: 1, headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }],
     submissions: [], outdatedThreads: [], reviewThreads: [], openThreads: [], activity: [],
   });
   /** `app` (main, feature, other-wt) and `other`; `lookup`/`inbox` override those routes, `listed` is what `api/reviews` lists. */

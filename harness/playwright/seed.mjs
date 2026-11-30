@@ -204,6 +204,34 @@ export async function seed() {
         await call('POST', `reviews/${id}/refresh`);
         return p;
       },
+      /**
+       * Two range reviews whose branches are then rewritten (on demand, so earlier steps never list them), each with a commit
+       * base on its own first commit and a thread: worktree `synced` is rebased onto a new main commit (its base is remapped
+       * by patch id, so the next read follows it to round 2); worktree `blocked` has its first commit rewritten with other
+       * content (no counterpart: the next read records followBlocked). Nothing reads them here: the follow happens on the
+       * first read, the page's or the caller's. Resolves {synced, blocked} review ids.
+       */
+      async rewrites() {
+        const ids = {};
+        for (const name of ['synced', 'blocked']) {
+          const wr = w.addWorktree(name);
+          const c1 = wr.commit({ [`${name}.js`]: `${lines(12, name)}` }, `add ${name}.js`);
+          wr.commit({ [`${name}.js`]: `${lines(12, name).replace(`${name}3\n`, `${name}3 edited\n`)}`, 'notes.md': '# Notes\n\nA second change.\n' }, `edit ${name}.js`);
+          const { review: r } = await call('POST', 'reviews', { project: 'app', worktree: name, kind: 'range', base: c1, recipient: 's-author', title: name === 'synced' ? 'Synced branch' : 'Rewritten base' });
+          await call('POST', `reviews/${r.id}/threads`, { anchor: { kind: 'lines', file: `${name}.js`, side: 'new', startLine: 3, endLine: 3 }, kind: 'comment', body: 'Why edit this line?' });
+          const [hunk] = (await call('GET', `reviews/${r.id}/diff?file=${name}.js`)).files[0].hunks;
+          await call('PUT', `reviews/${r.id}/hunks/${hunk.id}/verdict`, { verdict: 'accepted' });
+          ids[name] = { id: r.id, wr };
+        }
+        w.repo.commit({ 'upstream.txt': 'landed on main meanwhile\n' }, 'upstream');
+        ids.synced.wr.git('rebase', '-q', 'main');
+        const b = ids.blocked.wr;
+        const reworded = lines(12, 'blocked').replace('blocked1\n', 'blocked1 reworded\n');
+        b.git('reset', '-q', '--hard', 'main');
+        b.commit({ 'blocked.js': reworded }, 'add blocked.js (reworded)');
+        b.commit({ 'blocked.js': reworded.replace('blocked3\n', 'blocked3 edited\n'), 'notes.md': '# Notes\n\nA second change.\n' }, 'edit blocked.js');
+        return { synced: ids.synced.id, blocked: ids.blocked.id };
+      },
       /** Makes the fake cc refuse every exec as SYSTEM_UNREACHABLE (true) or run them again (false). */
       /** Commits files to a seeded worktree (`feature`, `syntax` or `guided`); a review of it changes only when refreshed. */
       commit: (name, files, message = 'change') => ({ feature: wt, syntax: sx, guided: gw })[name].commit(files, message),

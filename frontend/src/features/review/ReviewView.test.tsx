@@ -70,7 +70,7 @@ test('the commit-filter view is read-only even on an open review', async () => {
 
 /** A two-round range review: round 1 had `old.ts`, round 2 (current) has `src/a.ts`. */
 function twoRounds(roundView: unknown = undefined) {
-  const rounds = [1, 2].map((n) => ({ n, headSha: `${n}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }));
+  const rounds = [1, 2].map((n) => ({ n, headSha: `${n}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }));
   const then = diffFile({ path: 'old.ts', hunks: [{ ...diffFile().hunks[0], verdict: null }], threads: [thread({ anchor: linesAnchor({ file: 'old.ts' }), laterMessages: 1 })] });
   return stubFetch({
     'GET api/reviews/r-1': { review: review({ round: 2 }), files: [fileState()], rounds, submissions: [], outdatedThreads: [], reviewThreads: [], openThreads: [], activity: [] },
@@ -134,8 +134,8 @@ test('a refused round view shows its error in the Files tab, with History still 
 
 test('a closed review in a past-round view says it is closed but offers no Reopen', async () => {
   stubFetch({
-    'GET api/reviews/r-1': { review: review({ round: 2, status: 'closed' }), files: [fileState()], rounds: [1, 2].map((n) => ({ n, headSha: `${n}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null })), submissions: [], outdatedThreads: [], reviewThreads: [], openThreads: [], activity: [] },
-    'GET api/reviews/r-1/rounds/1': { readOnly: true, round: { n: 1, headSha: '1'.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }, files: [fileState({ verdicts: null })], counts: { open: 0, resolved: 0, outdated: 0 }, outdatedThreads: [], reviewThreads: [] },
+    'GET api/reviews/r-1': { review: review({ round: 2, status: 'closed' }), files: [fileState()], rounds: [1, 2].map((n) => ({ n, headSha: `${n}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null })), submissions: [], outdatedThreads: [], reviewThreads: [], openThreads: [], activity: [] },
+    'GET api/reviews/r-1/rounds/1': { readOnly: true, round: { n: 1, headSha: '1'.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }, files: [fileState({ verdicts: null })], counts: { open: 0, resolved: 0, outdated: 0 }, outdatedThreads: [], reviewThreads: [] },
     'GET api/reviews/r-1/commits': { commits: [] },
     'GET api/sessions': { sessions: [] },
   });
@@ -147,7 +147,7 @@ test('a closed review in a past-round view says it is closed but offers no Reope
 
 /** A three-round range review (round 3 current) and its comparisons: t-1 on old 3 (round 1) and new 3 (round 3). */
 function threeRounds(kind: 'range' | 'commit' = 'range', current = 3) {
-  const rounds = Array.from({ length: current }, (_, i) => ({ n: i + 1, headSha: `${i + 1}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }));
+  const rounds = Array.from({ length: current }, (_, i) => ({ n: i + 1, headSha: `${i + 1}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }));
   const copy = (placement: 'from' | 'to', side: 'old' | 'new', round: number) =>
     ({ ...thread({ anchor: linesAnchor({ side, round }) }), placement, outdatedIn: null });
   const cmpFile = diffFile({ hunks: [{ ...diffFile().hunks[0], verdict: null }], threads: [copy('from', 'old', 1), copy('to', 'new', 3)] });
@@ -241,7 +241,7 @@ test('Exit comparison clears the comparison and the file position', async () => 
 
 // Invariant: on a phone the open file's Retry is the only recovery from a failed comparison, so it refetches it.
 test('Retry in the file pane of a failed comparison fetches the comparison again', async () => {
-  const rounds = [1, 2].map((n) => ({ n, headSha: `${n}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }));
+  const rounds = [1, 2].map((n) => ({ n, headSha: `${n}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }));
   const net = stubFetch({
     'GET api/reviews/r-1': { review: review({ round: 2 }), files: [fileState()], rounds, submissions: [], outdatedThreads: [], reviewThreads: [], openThreads: [], activity: [] },
     'GET api/reviews/r-1/compare': refusal('SNAPSHOT_GONE', 410),
@@ -304,7 +304,7 @@ test('cross-file row loads the other file and focuses its thread there, the Thre
 
 /** A range review at round 3 whose t-9 went outdated in round 3 (its last located anchor is round 2). */
 function outdatedWorld(files: ReturnType<typeof diffFile>[], unread = 0) {
-  const rounds = [1, 2, 3].map((n) => ({ n, headSha: `${n}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }));
+  const rounds = [1, 2, 3].map((n) => ({ n, headSha: `${n}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }));
   const t9 = thread({ id: 't-9', status: 'outdated', unread, anchor: linesAnchor({ round: 2, startLine: 3, endLine: 3 }) });
   const from = { ...thread({ id: 't-9', anchor: linesAnchor({ side: 'old', round: 2 }) }), placement: 'from', outdatedIn: 3 };
   return stubFetch({

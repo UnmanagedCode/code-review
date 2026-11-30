@@ -14,6 +14,8 @@ import { CodeGitLink } from '@/features/common/CodeGitLink';
 import { ErrorState, Loading } from '@/features/common/States';
 
 const head7 = (r: Round) => r.headSha.slice(0, 7);
+/** Marks a round made over a history rewrite (a sync or rebase of the branch). */
+const syncedChip = (r: Round | undefined) => r?.sync && <>{' '}<Badge variant="outline" title="Made by following a sync or rebase of the branch">synced</Badge></>;
 
 /** The two ends of a comparison, each limited so From stays before To. */
 function CompareSelects({ rounds, current, compare }: { rounds: Round[]; current: number; compare: { from: number; to: number } }) {
@@ -51,7 +53,8 @@ export function HistoryList() {
   const { id, review, rounds, round, compare, commit } = useReviewCtx();
   const commits = useFetch(() => ep.reviewCommits(id), [id, review.round]);
   const newestFirst = [...rounds].sort((a, b) => b.n - a.n);
-  const currentHead = rounds.find((r) => r.n === review.round)?.headSha ?? review.headSha;
+  const currentRound = rounds.find((r) => r.n === review.round);
+  const currentHead = currentRound?.headSha ?? review.headSha;
   const live = round === undefined && !compare && !commit;
   const ends = (n: number) => compare && (n === compare.from ? 'From' : n === compare.to ? 'To' : undefined);
   const endBadge = (n: number) => { const e = ends(n); return e && <>{' '}<Badge variant="secondary">{e}</Badge></>; };
@@ -89,14 +92,14 @@ export function HistoryList() {
         <ul>
           <li>
             <Entry to={{ round: undefined, compare: undefined, commit: undefined, ...LEAVE_FILE }} current={live}>
-              <span className="min-w-0 flex-1 truncate">Round {review.round} (current) · {currentHead.slice(0, 7)}</span>{endBadge(review.round)}
+              <span className="min-w-0 flex-1 truncate">Round {review.round} (current) · {currentHead.slice(0, 7)}</span>{syncedChip(currentRound)}{endBadge(review.round)}
             </Entry>
             {commitList}
           </li>
           {newestFirst.filter((r) => r.n < review.round).map((r) => (
             <li key={r.n}>
               <Entry to={{ round: String(r.n), compare: undefined, commit: undefined, ...LEAVE_FILE }} current={round === r.n}>
-                <span className="min-w-0 flex-1 truncate">Round {r.n} · {head7(r)}</span>{endBadge(r.n)}
+                <span className="min-w-0 flex-1 truncate">Round {r.n} · {head7(r)}</span>{syncedChip(r)}{endBadge(r.n)}
               </Entry>
             </li>
           ))}

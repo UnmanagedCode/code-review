@@ -2,7 +2,8 @@ import { attempt, Refusal } from './refusals.js';
 import { assertOpen, authorFor, currentRound, inReview } from './context.js';
 import { lookupScope } from './lookups.js';
 import { liveSig } from './rollup.js';
-import { bump, recordVerdict, summaryById } from './reviews.js';
+import { recordVerdict, summaryById } from './reviews.js';
+import { bump } from './activity.js';
 import { checkProposal, replaceGroups, groupVerdictWrites, guideView } from './grouping.js';
 
 const VERDICTS = ['pending', 'accepted', 'rejected'];

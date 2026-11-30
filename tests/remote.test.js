@@ -279,3 +279,25 @@ for (const config of [null, 'core.fsmonitor', 'core.splitIndex']) {
     });
   }
 }
+
+test('on a system, a range review follows a rebase over /api/exec, remapping a commit base by patch id, and leaves .git untouched', async () => {
+  // Invariant: the follow (PROBE's ancestry, the base plan with patch ids, the new snapshot) runs only through exec on the
+  // project's system, and writes nothing to the checkout's git dirs (main and linked worktree).
+  await remoteWorld();
+  const wt = w.addWorktree();
+  const c1 = wt.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
+  wt.commit({ 'n.js': 'n1\n' }, 'c2');
+  const { review: branch } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  const { review: sha } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: c1 }, HUMAN));
+  w.repo.commit({ 'up.txt': 'up\n' });
+  wt.git('rebase', '-q', 'main');
+  const c1x = wt.git('rev-parse', 'HEAD~1');
+  pinTmp();
+  const sig = () => [gitDirSig(w.repo.dir), gitDirSig(wt.dir)];
+  const before = sig();
+  const a = ok(await reviews.getReview(branch.id)).review;
+  const b = ok(await reviews.getReview(sha.id)).review;
+  assert.deepEqual([a.round, a.synced.auto, b.round, b.target.base], [2, true, 2, c1x]);
+  assert.deepEqual(sig(), before);
+  assertAllRemote();
+});

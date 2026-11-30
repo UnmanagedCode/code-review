@@ -41,11 +41,36 @@ export const renderOpened = (review, reused) => [
   reused ? `reused the open review ${clean(review.id)}` : `opened review ${clean(review.id)}`,
   ...summaryLines(review),
   `link: ${review.link}`,
+  ...syncLines(review),
 ].join('\n');
+
+const short = (sha) => clean(sha.slice(0, 7));
+const moveCounts = ({ hunks: h, threads: t }) => `hunks ${h.kept} kept, ${h.reset} reset to pending, ${h.new} new · threads ${t.moved} moved, ${t.drifted} drifted, ${t.outdated} outdated`;
+// What happened to the base over a history rewrite: remapped, kept (the range then includes upstream changes), or unchanged.
+const baseOutcome = (baseRemapped, notFollowed) => {
+  if (baseRemapped) return `base remapped ${short(baseRemapped.from)} → ${short(baseRemapped.to)}`;
+  if (notFollowed) return `base kept, range includes upstream changes: ${clean(notFollowed.reason)}`;
+  return null;
+};
+
+/** The history-rewrite lines of a ReviewSummary: the current round came from following one, or following one is blocked. */
+export function syncLines(s) {
+  const out = [];
+  if (s.synced) {
+    const how = s.synced.auto ? 'followed automatically' : 'followed by a refresh';
+    out.push([`history rewritten (sync): ${how}, moved to round ${s.synced.round}; ${moveCounts(s.synced)}`, baseOutcome(s.synced.baseRemapped, s.synced.notFollowed)].filter(Boolean).join(' · '));
+  }
+  if (s.followBlocked) {
+    // A too-large history refuses a refresh the same way, so only the other codes point at refresh_review.
+    const next = s.followBlocked.code === 'DIFF_TOO_LARGE' ? 'it retries when the branch moves' : `refresh_review keeps base ${short(s.target.base)}`;
+    out.push(`history rewritten, review cannot follow (${clean(s.followBlocked.code)}): ${clean(s.followBlocked.reason)}; ${next}`);
+  }
+  return out;
+}
 
 /** Per-file rollup of a ReviewSummary (with its `link`) + FileStates, with a line for the review threads when there are any, and the groups when `guide` is set. */
 export function renderRollup(s, files, reviewThreads = [], guide = null) {
-  const out = [...summaryLines(s), `link: ${s.link}`];
+  const out = [...summaryLines(s), `link: ${s.link}`, ...syncLines(s)];
   if (reviewThreads.length) {
     const open = reviewThreads.filter((t) => t.status === 'open').length;
     out.push(`review threads: ${open} open/${reviewThreads.length - open} resolved`);
@@ -111,5 +136,7 @@ export function renderProposal(res) {
 export function renderRefresh(res) {
   if (res.unchanged) return `round ${res.round} unchanged: nothing new to snapshot`;
   const { hunks: h, threads: t, groups: g } = res;
-  return `round ${res.round}: hunks ${h.kept} kept, ${h.reset} reset to pending, ${h.new} new · threads ${t.moved} moved, ${t.drifted} drifted, ${t.outdated} outdated, ${t.dropped} dropped · groups ${g.kept} kept, ${g.dropped} dropped`;
+  const head = `round ${res.round}: hunks ${h.kept} kept, ${h.reset} reset to pending, ${h.new} new · threads ${t.moved} moved, ${t.drifted} drifted, ${t.outdated} outdated, ${t.dropped} dropped · groups ${g.kept} kept, ${g.dropped} dropped`;
+  if (!res.synced) return head;
+  return [head, ['history rewritten (sync) under the previous round', baseOutcome(res.baseRemapped, res.notFollowed)].filter(Boolean).join(' · ')].join('\n');
 }

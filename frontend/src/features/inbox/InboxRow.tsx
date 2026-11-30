@@ -35,6 +35,7 @@ function reasonChip(code: InboxReason, r: InboxItem): ReactNode {
   switch (code) {
     case 'threads': return <Badge key={code} variant="default">{needsYouOf(r)} need you</Badge>;
     case 'send-failed': return <Badge key={code} variant="warning">send failed</Badge>;
+    case 'sync-blocked': return <Badge key={code} variant="warning">sync not followed</Badge>;
     case 'send-pending': return <Badge key={code} variant="warning">send unconfirmed</Badge>;
     case 'hunks': return <Badge key={code} variant="outline">{plural(r.hunks?.pending ?? 0, 'hunk')} undecided</Badge>;
     case 'groups': return <Badge key={code} variant="outline">{plural(r.groupsPending, 'group')} to decide</Badge>;

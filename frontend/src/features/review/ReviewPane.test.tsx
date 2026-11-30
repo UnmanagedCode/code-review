@@ -9,7 +9,7 @@ import { stubFetch } from '@/test/stubFetch';
 import type { ReviewCtx } from '@/state/reviewContext';
 import { ReviewPane } from './ReviewPane';
 
-const rounds = (n: number): Round[] => Array.from({ length: n }, (_, i) => ({ n: i + 1, headSha: `${i + 1}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }));
+const rounds = (n: number): Round[] => Array.from({ length: n }, (_, i) => ({ n: i + 1, headSha: `${i + 1}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }));
 const show = (kind: Kind = 'range', over: Partial<ReviewCtx> = {}) => {
   stubFetch({ 'GET api/reviews/r-1/commits': { commits: [{ sha: 'abc1234', short: 'abc1234', author: 'a', date: 'd', subject: 's', merge: false }] } });
   return renderInReview(<ReviewPane />, { review: review({ kind, round: 2 }), rounds: rounds(2), ...over });

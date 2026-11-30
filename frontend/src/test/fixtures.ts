@@ -9,6 +9,7 @@ export const review = (over: Partial<ReviewSummary> = {}): ReviewSummary => ({
   headMoved: false, dirty: false, checkoutGone: false,
   counts: { files: 1, hunks: { pending: 1, accepted: 0, rejected: 0 }, threads: { open: 0, resolved: 0, outdated: 0 }, threadStates: { awaitingHuman: 0, verifyResolution: 0, unsent: 0, awaitingAgent: 0 } },
   unsent: false, seq: 1, lastViewedSeq: 1, mergeBlockers: 0, unread: 0, seenByHuman: true, rev: 1, createdAt: '2026-01-01T00:00:00Z', createdBy: HUMAN, lastSubmission: null, groups: null,
+  followBlocked: null, synced: null,
   ...over,
 });
 

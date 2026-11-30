@@ -90,8 +90,14 @@ export function summarize(review, files, live) {
     seenByHuman: review.seenByHuman, rev: review.rev, createdAt: review.createdAt, createdBy: review.createdBy,
     groups: live.groups,
     lastSubmission: last ? { id: last.id, status: last.status, code: last.code, round: last.round, kind: last.kind } : null,
+    followBlocked: review.followBlocked, synced: syncedOf(round),
   };
 }
+
+/** The current round's history-rewrite record as a summary shows it, or null when the round did not come from following one. */
+const syncedOf = (round) => round.sync && {
+  round: round.n, auto: round.sync.auto, baseRemapped: round.sync.baseRemapped, notFollowed: round.sync.notFollowed, ...round.sync.report,
+};
 
 /** Thread as the API shows it, with the given `state` (whose move it waits on; null when none applies). */
 export function threadViewWith(t, state) {

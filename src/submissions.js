@@ -2,7 +2,7 @@ import { attempt, Refusal } from './refusals.js';
 import { assertOpen, currentRound, inReview, viewReview, recipientRole } from './context.js';
 import { renderPrompt, renderGuidePrompt } from './prompt.js';
 import { verdictOf } from './rollup.js';
-import { touch } from './reviews.js';
+import { touch } from './activity.js';
 import { anchorLabel, anchorView } from './anchor.js';
 import { startThread, needBody } from './threads.js';
 import { groupCounts, guideState } from './grouping.js';

@@ -25,6 +25,9 @@ await world.call('POST', `reviews/${range}/threads`, { anchor: { kind: 'review' 
 // Every thread state on the range review (needs you, will be sent, waiting on agent, verify), for the overview and strip shots.
 const { ping } = await overviewStates(world);
 await world.idle(); // a 30-day-old review: the inbox lists it under Stale
+// Two branches rewritten under their range reviews; the reads follow one (synced notice) and block the other (banner).
+const rewritten = await world.rewrites();
+for (const id of Object.values(rewritten)) await world.call('GET', `reviews/${id}`);
 try {
   await withPage(async (page) => {
     const errors = [];
@@ -277,6 +280,13 @@ try {
         await open(q({ review: uncommitted, file: 'a.js' }), page.getByRole('grid'));
         await page.getByRole('article').first().waitFor();
         await shot('uncommitted');
+
+        // A rebased branch: the review followed it to round 2 and says so (counts, the remapped base).
+        await open(q({ worktree: 'synced', review: rewritten.synced }), page.getByRole('alert', { name: 'Branch synced' }));
+        await shot('sync-notice');
+        // A rewrite whose base commit has no counterpart: the review stays on round 1 and the banner says why.
+        await open(q({ worktree: 'blocked', review: rewritten.blocked }), page.getByRole('alert', { name: 'Sync not followed' }));
+        await shot('sync-blocked');
 
         // The project's System is down: the review still opens, showing why its diff is unavailable.
         await page.goto('about:blank'); // nothing of the previous page is still loading

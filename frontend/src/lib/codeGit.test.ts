@@ -44,7 +44,7 @@ test('unframed (top is this window) even with a bridge gives no href', () => {
   expect(codeGitHref('code-git', { project: 'p', worktree: null })).toBeNull();
 });
 
-const rounds = [1, 2, 3].map((n) => ({ n, headSha: String(n).repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }));
+const rounds = [1, 2, 3].map((n) => ({ n, headSha: String(n).repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }));
 const ctx = (over: Partial<Parameters<typeof shownHeadSha>[0]> = {}) => ({ review: { headSha: 'f'.repeat(40) }, rounds, commit: undefined, round: undefined, compare: undefined, ...over });
 
 // Invariant: the file-history link opens the commit whose content the diff's new side shows.

@@ -1,32 +1,25 @@
 import * as store from './store.js';
 import * as git from './git.js';
 import { withLock } from './mutex.js';
+import { bump } from './activity.js';
 import { attempt, refuse, Refusal } from './refusals.js';
 import { UNREACHABLE } from './exec.js';
 import { resolveCheckout, lookupCheckout, forkPoints, sessions, sessionCheckout, isConductorProject } from './checkouts.js';
 import { lookupScope } from './lookups.js';
 import { mapLimit, ROW_CONCURRENCY } from './limit.js';
 import { resolveTarget, buildSnapshot, isBinaryFile } from './snapshot.js';
-import { followThreads } from './follow.js';
 import { currentRound, authorFor, assertOpen, inReview, viewReview } from './context.js';
 import { summarize, fileStates, hunkIdsOf, hunkView, threadView, targetLabel, liveView, signStates, diffFiles, liveSig } from './rollup.js';
 import { pickRound, roundDiff, wireRound } from './rounds.js';
 import { openThreadDigests, agentActivity } from './overview.js';
-import { groupsHolding, contradictedGroups, carryGroups, groupCounts, guideView } from './grouping.js';
+import { groupsHolding, contradictedGroups, groupCounts, guideView } from './grouping.js';
+import { advanceRange } from './advance.js';
+import { followedView, planBase, remapBase } from './syncFollow.js';
 
 const KINDS = ['range', 'commit', 'uncommitted'];
 const VERDICTS = ['pending', 'accepted', 'rejected'];
 const UNREADABLE = ['CHECKOUT_GONE', 'SNAPSHOT_GONE', 'DIFF_TOO_LARGE', 'TEMP_UNUSABLE', ...UNREACHABLE];
 const now = () => new Date().toISOString();
-
-/** Stamps the review's latest activity, which orders the inbox. */
-export const touch = (review) => { review.lastActivityAt = now(); };
-
-/** Bumps the review-wide change counter; every human or agent mutation takes a fresh seq and is activity. */
-export const bump = (review) => {
-  touch(review);
-  return ++review.seq;
-};
 
 const invalid = (reason) => new Refusal('INVALID_ARGUMENT', reason);
 
@@ -76,8 +69,8 @@ export async function summaryOf(review, env) {
   return summarize(review, files ?? null, { headMoved, dirty, checkoutGone: p ? p.where !== 'checkout' : false, snapshotError, groups: groupCounts(review, files ?? null) });
 }
 
-/** Fresh summary of a stored review (re-read, so `rev` is current). */
-export const summaryById = (id, scope) => viewReview(id, async (review, env) => ({ ok: true, review: await summaryOf(review, env) }), scope);
+/** Fresh summary of a stored review (re-read, so `rev` is current; an open range review follows a history rewrite first). */
+export const summaryById = (id, scope) => followedView(id, async (review, env) => ({ ok: true, review: await summaryOf(review, env) }), scope);
 
 /** Recipient of a human-created review: the explicit session, else the single live attached one, else none. */
 async function resolveRecipient(explicit, checkout) {
@@ -111,8 +104,9 @@ export const openReview = (args, actor) => attempt(() => withLock('create', asyn
   const resolved = kind === 'uncommitted' ? null : await resolveTarget(co.place, kind, kind === 'commit' ? { sha: args.sha } : target);
   if (kind === 'commit') target.sha = resolved.headSha;
 
+  // A followed rewrite can remap a range's sha base (`target.base`): the base it was opened with still finds it.
   const same = (r) => r.status === 'open' && r.project === args.project && r.worktree === worktree && r.kind === kind
-    && r.target.base === target.base && r.target.sha === target.sha;
+    && (r.target.base === target.base || (kind === 'range' && r.requestedBase === target.base)) && r.target.sha === target.sha;
   const existing = store.list().find(same);
   if (existing) {
     const review = (await summaryById(existing.id, scope)).review;
@@ -127,11 +121,11 @@ export const openReview = (args, actor) => attempt(() => withLock('create', asyn
   const createdAt = now();
   const review = {
     id: store.newId(), project: args.project, worktree, branch, kind, target,
-    baseLabel: kind === 'range' ? target.base : null, title: '', status: 'open', createdAt, lastActivityAt: createdAt, createdBy: null,
+    baseLabel: kind === 'range' ? target.base : null, requestedBase: kind === 'range' ? target.base : null, title: '', status: 'open', createdAt, lastActivityAt: createdAt, createdBy: null,
     recipient, author: args.author ?? null, seenByHuman: actor.kind === 'human', rev: 0, seq: 0, humanSeq: 0, agentSeq: 0, lastViewedSeq: 0, nextThread: 1, nextSubmission: 1,
-    rounds: [{ n: 1, ...shas, fingerprint: snap.fingerprint, hunkIds: kind === 'uncommitted' ? null : hunkIdsOf(snap.files), createdAt, submittedAt: null }],
+    rounds: [{ n: 1, ...shas, fingerprint: snap.fingerprint, hunkIds: kind === 'uncommitted' ? null : hunkIdsOf(snap.files), createdAt, submittedAt: null, sync: null }],
     verdicts: {}, viewedFiles: {}, threads: [], droppedThreads: [], submissions: [],
-    groups: [], retiredGroups: [], nextGroup: 1, sinceProposal: { dropped: 0, newHunkIds: [] },
+    groups: [], retiredGroups: [], nextGroup: 1, sinceProposal: { dropped: 0, newHunkIds: [] }, followBlocked: null,
   };
   review.createdBy = authorFor(review, actor);
   review.title = args.title || targetLabel(review);
@@ -149,7 +143,7 @@ export const listReviews = ({ project, worktree, status } = {}) => attempt(async
   return { ok: true, reviews: out };
 });
 
-export const getReview = (id) => attempt(() => viewReview(id, async (review, env) => {
+export const getReview = (id) => attempt(() => followedView(id, async (review, env) => {
   const summary = await summaryOf(review, env);
   const snap = summary.snapshotError ? null : await env.snapshot();
   const files = snap ? signStates(snap, fileStates(review, snap.files), snap.files, liveView(review)) : [];
@@ -257,7 +251,11 @@ export const setFileViewed = (id, { file, hunkIds } = {}) => attempt(async () =>
   return res.ok ? { ...(await summaryById(id, scope)), file, viewed: res.viewed, fileSig: res.fileSig } : res;
 });
 
-/** Re-snapshots a range or uncommitted review. A new round is activity; one an agent pushes is also agent activity (`agentSeq`). */
+/**
+ * Re-snapshots a range or uncommitted review. A new round is activity; one an agent pushes is also agent activity (`agentSeq`).
+ * When history was rewritten under a range review's round (a sync or rebase), its base is planned as the automatic follow
+ * plans it (`planBase`): remapped, or kept when it cannot follow (`notFollowed`), and the round records it (`sync`).
+ */
 export const refreshReview = (id, actor) => attempt(async () => inReview(id, async (review, env) => {
   assertOpen(review);
   if (review.kind === 'commit') throw new Refusal('IMMUTABLE_TARGET', 'a commit review cannot be refreshed; review the new commit instead');
@@ -265,47 +263,40 @@ export const refreshReview = (id, actor) => attempt(async () => inReview(id, asy
   const cur = currentRound(review);
   const zero = { moved: 0, drifted: 0, outdated: 0, dropped: 0 };
   const noGroups = { kept: 0, dropped: 0 };
-  const push = (snap) => {
-    const seq = bump(review);
-    if (actor.kind === 'agent') review.agentSeq = seq;
-    review.rounds.push({
-      n: cur.n + 1, headSha: snap.headSha, baseSha: snap.baseSha, fingerprint: snap.fingerprint,
-      hunkIds: review.kind === 'uncommitted' ? null : hunkIdsOf(snap.files), createdAt: now(), submittedAt: null,
-    });
-  };
 
   if (review.kind === 'uncommitted') {
     const snap = await env.snapshot();
     if (snap.fingerprint === cur.fingerprint) return { ok: true, unchanged: true, round: cur.n };
-    push(snap);
+    const seq = bump(review);
+    if (actor.kind === 'agent') review.agentSeq = seq;
+    review.rounds.push({ n: cur.n + 1, headSha: snap.headSha, baseSha: snap.baseSha, fingerprint: snap.fingerprint, hunkIds: null, createdAt: now(), submittedAt: null, sync: null });
     return { ok: true, unchanged: false, round: cur.n + 1, hunks: { kept: 0, reset: 0, new: 0 }, threads: env.sweep ?? zero, groups: noGroups };
   }
 
-  if ((await env.probe()).where !== 'checkout') throw new Refusal('CHECKOUT_GONE', `${co.path ?? 'the checkout'} no longer exists`);
-  const shas = await resolveTarget(co.place, review.kind, review.target);
+  const p = await env.probe({ status: true });
+  if (p.where !== 'checkout') throw new Refusal('CHECKOUT_GONE', `${co.path ?? 'the checkout'} no longer exists`);
+  let target = review.target;
+  let sync = null;
+  if (p.rewritten && p.status.head) {
+    const plan = await planBase(co.place, review, co, p.status.head);
+    if (plan.blocked) sync = { auto: false, baseRemapped: null, notFollowed: plan.blocked };
+    else {
+      sync = { auto: false, baseRemapped: plan.baseRemapped, notFollowed: null };
+      target = { base: plan.base };
+    }
+  }
+  const shas = await resolveTarget(co.place, review.kind, target);
   if (shas.headSha === cur.headSha && shas.baseSha === cur.baseSha) return { ok: true, unchanged: true, round: cur.n };
-  const next = await buildSnapshot({ kind: 'range', repo: co.place, checkout: co.place, ...shas });
-  const nextIds = new Set(next.files.flatMap((f) => f.hunks.map((h) => h.id)));
-  let prevIds = new Set();
-  try { prevIds = new Set((await env.snapshot()).files.flatMap((f) => f.hunks.map((h) => h.id))); } catch (e) {
-    if (!(e instanceof Refusal)) throw e;
-  }
-  const hunks = { kept: 0, reset: 0, new: [...nextIds].filter((h) => !prevIds.has(h)).length };
-  for (const hunkId of Object.keys(review.verdicts)) {
-    if (nextIds.has(hunkId)) hunks.kept++;
-    else { delete review.verdicts[hunkId]; hunks.reset++; }
-  }
-  let renames = {};
-  try { renames = await git.renames(co.place, cur.headSha, shas.headSha); } catch { /* previous head gone: threads fall back to same-path lookup */ }
-  const threads = await followThreads(review, next, 'reanchor', { renames, round: cur.n + 1 });
-  const g = carryGroups(review, nextIds, prevIds, cur.n + 1);
-  threads.outdated += g.threadsOutdated;
-  push(next);
-  return { ok: true, unchanged: false, round: cur.n + 1, hunks, threads, groups: { kept: g.kept, dropped: g.dropped } };
+  const res = await advanceRange(review, env, co, shas, { actor, sync });
+  if (sync?.baseRemapped) remapBase(review, sync.baseRemapped);
+  return {
+    ok: true, unchanged: false, ...res, synced: sync !== null,
+    ...(sync?.baseRemapped ? { baseRemapped: sync.baseRemapped } : {}), ...(sync?.notFollowed ? { notFollowed: sync.notFollowed } : {}),
+  };
 }));
 
 /** Files with hunks and threads for the whole review, one file, or (read-only) one commit or one past round of a range. */
-export const diff = (id, { file, commit, round } = {}) => attempt(() => viewReview(id, async (review, env) => {
+export const diff = (id, { file, commit, round } = {}) => attempt(() => (round === undefined && !commit ? followedView : viewReview)(id, async (review, env) => {
   if (round !== undefined) {
     if (commit) throw invalid('the commit filter and a round cannot be combined');
     return roundDiff(review, env, { file, round });

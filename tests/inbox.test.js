@@ -481,6 +481,9 @@ const TRIGGERS = {
     ok(await threads.annotate(id, HUMAN, { anchor: at('a.js', 2), kind: 'comment', body: 'x' }));
     ok(await submissions.composeSubmission(id));
   },
+  'sync-blocked': async (id) => {
+    await store.mutate(id, (r) => { r.followBlocked = { code: 'BASE_NOT_FORK_POINT', reason: 'x', headSha: 'f'.repeat(40) }; return { ok: true }; });
+  },
   hunks: async () => {},
   groups: async (id) => {
     const [hunk] = ok(await reviews.diff(id, {})).files[0].hunks;

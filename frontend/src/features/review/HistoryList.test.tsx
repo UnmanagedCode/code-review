@@ -11,7 +11,7 @@ import { stubFetch } from '@/test/stubFetch';
 import type { ReviewCtx } from '@/state/reviewContext';
 import { HistoryList } from './HistoryList';
 
-const rounds = (n: number): Round[] => Array.from({ length: n }, (_, i) => ({ n: i + 1, headSha: `${i + 1}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }));
+const rounds = (n: number): Round[] => Array.from({ length: n }, (_, i) => ({ n: i + 1, headSha: `${i + 1}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }));
 const COMMITS = { commits: [{ sha: 'abc1234', short: 'abc1234', author: 'a', date: 'd', subject: 'first', merge: false }, { sha: 'def5678', short: 'def5678', author: 'a', date: 'd', subject: 'second', merge: false }] };
 const show = (n: number, over: Partial<ReviewCtx> = {}, commits: unknown = COMMITS) => {
   const net = stubFetch({ 'GET api/reviews/r-1/commits': commits });
@@ -156,4 +156,15 @@ test('no code-git link and no integrations request standalone', async () => {
   await within(nav()).findByRole('link', { name: /def5678/ });
   expect(screen.queryByRole('link', { name: /in code-git$/ })).toBeNull();
   expect(net.count('GET api/integrations')).toBe(0);
+});
+
+// Invariant: a round made by following a sync or rebase carries a "synced" chip, the current round as well as a past one; other rounds none.
+test('rounds made over a history rewrite carry a synced chip', async () => {
+  const sync = { auto: true, baseRemapped: null, notFollowed: null, report: { hunks: { kept: 0, reset: 0, new: 0 }, threads: { moved: 0, drifted: 0, outdated: 0, dropped: 0 }, groups: { kept: 0, dropped: 0 } } };
+  const rs = rounds(3).map((r) => (r.n === 2 || r.n === 3 ? { ...r, sync } : r));
+  show(3, { rounds: rs });
+  await within(nav()).findByRole('link', { name: /abc1234/ });
+  expect(within(link(/^Round 3 \(current\)/)).getByText('synced')).toBeTruthy();
+  expect(within(link(/^Round 2 · /)).getByText('synced')).toBeTruthy();
+  expect(within(link(/^Round 1 · /)).queryByText('synced')).toBeNull();
 });

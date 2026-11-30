@@ -10,7 +10,7 @@ import type { ReviewCtx } from '@/state/reviewContext';
 import { ReviewPane } from './ReviewPane';
 import { scopeLabel } from './ScopeIndicator';
 
-const rounds = (n: number): Round[] => Array.from({ length: n }, (_, i) => ({ n: i + 1, headSha: `${i + 1}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }));
+const rounds = (n: number): Round[] => Array.from({ length: n }, (_, i) => ({ n: i + 1, headSha: `${i + 1}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }));
 const ctx = (kind: Kind, over: Partial<ReviewCtx> = {}) =>
   ({ review: review({ kind, round: 3, headSha: 'c'.repeat(40) }), rounds: rounds(3), round: undefined, compare: undefined, commit: undefined, ...over });
 

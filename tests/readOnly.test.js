@@ -207,9 +207,10 @@ test('git trace variables in the target\'s environment make no read write a file
   assert.deepEqual(fs.readdirSync(tmp), []);
 });
 
-test('reads that follow a rebase (a branch base, a fork-point commit base and an own-commit base remapped by patch id) leave the worktree, its git dirs and TMPDIR untouched', async () => {
+test('reads that follow a rebase (a branch base, an all-hex branch base, a fork-point commit base and an own-commit base remapped by patch id) leave the worktree, its git dirs and TMPDIR untouched', async () => {
   // Invariant: following a history rewrite runs only reads on the checkout (PROBE's ancestry, merge-base, the patch-id
-  // script, diff): every read route, each of the three reviews first followed by a different one, leaves the whole tree,
+  // script, diff, and `refOf` deciding the all-hex `deadbeef` is a branch): every read route, the first three reviews each
+  // first followed by a different one, leaves the whole tree,
   // .git and the common git dir byte- and mtime-identical, and nothing in TMPDIR. The follow writes the store only.
   w = await world();
   w.session('s-agent');
@@ -217,12 +218,14 @@ test('reads that follow a rebase (a branch base, a fork-point commit base and an
   const co = w.addWorktree();
   const c1 = co.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
   co.commit({ 'n.js': 'n1\nn2\n' }, 'c2');
+  w.repo.git('branch', 'deadbeef', 'main');
   const ids = {};
-  for (const [name, base] of [['branch', undefined], ['fork', fork], ['own', c1]]) {
+  for (const [name, base] of [['branch', undefined], ['fork', fork], ['own', c1], ['hex', 'deadbeef']]) {
     ids[name] = (await call('POST', '/reviews', { project: 'app', worktree: 'feature', ...(base ? { base } : {}) })).review.id;
     await call('POST', `/reviews/${ids[name]}/threads`, { anchor: { kind: 'lines', file: 'n.js', side: 'new', startLine: 1 }, kind: 'comment', body: 'see a.js#L2' });
   }
   w.repo.commit({ 'up.txt': 'upstream\n' });
+  w.repo.git('branch', '-f', 'deadbeef', 'main');
   co.git('rebase', '-q', 'main');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-ro-tmp-'));
   cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -247,6 +250,7 @@ test('reads that follow a rebase (a branch base, a fork-point commit base and an
     await call('GET', `/reviews/${id}/compare?from=1&to=2`);
   }
   assert.equal((await call('GET', `/reviews/${ids.own}`)).review.target.base, co.git('rev-parse', 'HEAD~1'));
+  assert.equal((await call('GET', `/reviews/${ids.hex}`)).review.target.base, 'deadbeef', 'the all-hex branch base followed as a ref');
   await call('GET', '/inbox');
 
   assert.deepEqual(roots.map(treeSig), before);

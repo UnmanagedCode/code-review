@@ -419,3 +419,36 @@ test('a sha base on a merge commit follows a --rebase-merges rebase to the recre
   assert.deepEqual(got.review.synced.baseRemapped, { from: merge, to: recreated });
   assert.deepEqual(paths(got), ['b.js']);
 });
+
+test('a patch-id read over the size limit blocks DIFF_TOO_LARGE; the read answers the old round and the next costs one PROBE', async () => {
+  // Invariant: DIFF_TOO_LARGE from planning the base (patchIds) is as final for that HEAD as from the new snapshot: recorded
+  // as followBlocked with the HEAD, never a failed read, and not retried, so the next read costs its one PROBE and writes nothing.
+  const { wt, c1 } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: c1 }, HUMAN));
+  sync(wt);
+  const tooLarge = { status: 422, body: { error: 'exec: output too large', code: 'EXEC_OUTPUT_TOO_LARGE', limitBytes: 1 } };
+  w.cc.state.execHook = (b) => (b.argv[0] === 'sh' && b.argv[2].includes('patch-id') ? tooLarge : null);
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.headMoved, got.review.followBlocked.code, got.review.followBlocked.headSha], [1, true, 'DIFF_TOO_LARGE', wt.git('rev-parse', 'HEAD')]);
+  assert.deepEqual(paths(got), ['b.js', 'n.js'], 'the stale round is served');
+  ok(await threads.listThreads(review.id, {}));
+  const rev = store.read(review.id).rev;
+  const again = await execsOf(() => reviews.getReview(review.id));
+  ok(again.value);
+  assert.equal(again.execs.length, 1);
+  assert.ok(isProbe(again.execs[0]));
+  assert.equal(store.read(review.id).rev, rev);
+});
+
+test('a sha base abbreviated below seven characters is still a commit and is remapped', async () => {
+  // Invariant: every hex base shorter than a full object name (git accepts 4+) goes through refOf: one that names no ref is a commit, so a rewrite remaps it rather than silently widening the range.
+  const { wt, c1 } = await branch();
+  const short = c1.slice(0, 5);
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: short }, HUMAN));
+  assert.equal(review.target.base, short);
+  sync(wt);
+  const c1x = bySubject(wt, 'c1');
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.target.base, got.review.synced.baseRemapped], [2, c1x, { from: short, to: c1x }]);
+  assert.deepEqual(paths(got), ['b.js', 'n.js']);
+});

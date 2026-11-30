@@ -18,6 +18,7 @@ const world = await seed();
 const { range, guided } = world.ids;
 world.commit('feature', Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`many/dir${i % 5}/f${i}.js`, `export const f${i} = ${i};\n`])));
 await world.call('POST', `reviews/${range}/refresh`);
+const rewritten = await world.rewrites(); // the synced notice and the blocked banner must not make the page scroll either
 
 const q = (o) => `${world.url}/?${new URLSearchParams({ project: 'app', worktree: 'feature', ...o })}`;
 const SCREENS = {
@@ -30,6 +31,8 @@ const SCREENS = {
   'file wide.js': q({ review: range, file: 'wide.js' }),
   'compare 1..2': q({ review: range, compare: '1..2', file: 'a.js' }),
   guided: `${world.url}/?${new URLSearchParams({ project: 'app', worktree: 'guided', review: guided })}`,
+  'synced notice': q({ worktree: 'synced', review: rewritten.synced }),
+  'blocked banner': q({ worktree: 'blocked', review: rewritten.blocked }),
 };
 const VIEWPORTS = { desktop: [1280, 800], short: [1280, 300], phone: [375, 700], narrow: [320, 568], 'phone-short': [375, 300] };
 const isDesktop = (name) => name === 'desktop' || name === 'short';

@@ -7,7 +7,7 @@ import { diffFile, fileState, review, thread, linesAnchor } from '@/test/fixture
 import { stubFetch } from '@/test/stubFetch';
 import { App } from './App';
 
-const rounds = (n: number) => Array.from({ length: n }, (_, i) => ({ n: i + 1, headSha: `${i + 1}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null }));
+const rounds = (n: number) => Array.from({ length: n }, (_, i) => ({ n: i + 1, headSha: `${i + 1}`.repeat(40), baseSha: 'b'.repeat(40), createdAt: '', submittedAt: null, sync: null }));
 
 /** Two range reviews of `app`: r-1 at round 1, r-2 at round 2 with one open and one resolved thread. */
 function world() {

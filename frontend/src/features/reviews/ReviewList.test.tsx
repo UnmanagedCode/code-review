@@ -38,6 +38,15 @@ test('unread, blockers, HEAD moved and new badges reflect the summary', async ()
   expect(row.getAttribute('href')).toContain('review=r-1');
 });
 
+// Invariant: a review that cannot follow a history rewrite says so in its row, in place of the plain HEAD-moved badge.
+test('a blocked follow shows a Sync not followed badge instead of HEAD moved', async () => {
+  stubFetch({ 'GET api/reviews': { reviews: [review({ headMoved: true, title: 'Blocked', followBlocked: { code: 'BASE_COMMIT_REWRITTEN', reason: 'gone', headSha: 'c'.repeat(40) } })] } });
+  render(<ReviewList project="app" worktree="feature" />);
+  const r = within((await screen.findByText('Blocked')).closest('a')!);
+  expect(r.getByText('Sync not followed')).toBeTruthy();
+  expect(r.queryByText('HEAD moved')).toBeNull();
+});
+
 test('any SSE event reloads the visible list after the debounce', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const net = stubFetch({ 'GET api/reviews': { reviews: [] } });

@@ -25,7 +25,7 @@ export function ReviewRow({ review: r, showWorktree }: { review: ReviewSummary; 
           {hunks && 'pending' in hunks && <span>{hunks.accepted} accepted · {hunks.rejected} rejected · {hunks.pending} pending</span>}
           {r.counts.threads.open > 0 && <span>{r.counts.threads.open} open threads</span>}
           {r.mergeBlockers > 0 && <Badge variant="destructive">{r.mergeBlockers} blocking</Badge>}
-          {r.headMoved && <Badge variant="warning">HEAD moved</Badge>}
+          {r.followBlocked ? <Badge variant="warning">Sync not followed</Badge> : r.headMoved && <Badge variant="warning">HEAD moved</Badge>}
         </span>
       </RouteLink>
     </li>

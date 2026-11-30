@@ -71,7 +71,20 @@ export type DiffFile = Omit<FileState, 'hunks' | 'threads'> & {
 /** A write response's new sig for the file it touched; null = unknown. */
 export interface FileSig { path: string; sig: string | null }
 
-export interface Round { n: number; headSha: string; baseSha: string; createdAt: string; submittedAt: string | null }
+/** Why a range review could not follow a history rewrite (docs/protocol.md → followBlocked codes). */
+export type FollowBlockedCode = 'BASE_BRANCH_GONE' | 'OLD_HEAD_GONE' | 'BASE_BEFORE_FORK' | 'BASE_COMMIT_REWRITTEN' | 'REF_UNKNOWN' | 'NO_COMMON_ANCESTOR';
+export interface BaseRemap { from: string; to: string }
+export interface NotFollowed { code: FollowBlockedCode; reason: string }
+/** What a move to a new round did to verdicts, threads and groups. */
+export interface MoveCounts {
+  hunks: { kept: number; reset: number; new: number };
+  threads: { moved: number; drifted: number; outdated: number; dropped: number };
+  groups: { kept: number; dropped: number };
+}
+/** A round made over a history rewrite (a sync or rebase): by the automatic follow or a refresh. */
+export interface RoundSync { auto: boolean; baseRemapped: BaseRemap | null; notFollowed: NotFollowed | null; report: MoveCounts }
+
+export interface Round { n: number; headSha: string; baseSha: string; createdAt: string; submittedAt: string | null; sync: RoundSync | null }
 /** An open thread as the overview lists it, across every file. */
 export interface ThreadDigest {
   id: string; kind: ThreadKind; severity: Severity | null; status: 'open'; state: ThreadState | null; anchor: Anchor; openedBy: Author;
@@ -116,6 +129,10 @@ export interface ReviewSummary {
   lastSubmission: SubmissionRef | null;
   /** The current round's groups; null on uncommitted reviews. `ungrouped` is null while the snapshot is unreadable. */
   groups: { total: number; accepted: number; rejected: number; pending: number; ungrouped: number | null; guideMe: boolean } | null;
+  /** History was rewritten under the current round and the review cannot follow it on this HEAD. */
+  followBlocked: (NotFollowed & { headSha: string }) | null;
+  /** The current round's `sync` with its counts, when the round came from following a history rewrite. */
+  synced: ({ round: number; auto: boolean; baseRemapped: BaseRemap | null; notFollowed: NotFollowed | null } & MoveCounts) | null;
   snapshotError?: 'CHECKOUT_GONE' | 'SNAPSHOT_GONE' | 'DIFF_TOO_LARGE' | 'SYSTEM_UNREACHABLE' | 'GIT_TIMEOUT' | 'GIT_UNAVAILABLE' | 'TEMP_UNUSABLE';
 }
 
@@ -124,7 +141,7 @@ export type Turn = 'human' | 'agent';
 /** The inbox sections, in served order (docs/protocol.md → InboxItem). */
 export type InboxBucket = 'needs-you' | 'waiting' | 'nothing' | 'stale';
 /** Why a review needs the human, most urgent first (docs/protocol.md → InboxItem). */
-export type InboxReason = 'threads' | 'send-failed' | 'send-pending' | 'hunks' | 'groups' | 'not-opened' | 'unsent' | 'never-sent';
+export type InboxReason = 'threads' | 'send-failed' | 'sync-blocked' | 'send-pending' | 'hunks' | 'groups' | 'not-opened' | 'unsent' | 'never-sent';
 /** Why a review is stale (docs/protocol.md → InboxItem). */
 export type StaleReason = 'checkout-gone' | 'idle';
 /** An open review as `GET /inbox` lists it; `checkoutGone` null = cc could not say. */
@@ -164,6 +181,8 @@ export interface RefreshReport {
   hunks?: { kept: number; reset: number; new: number };
   threads?: { moved: number; drifted: number; outdated: number; dropped: number };
   groups?: { kept: number; dropped: number };
+  /** Range: the refresh came over a history rewrite; `baseRemapped` or `notFollowed` says what became of a commit base. */
+  synced?: boolean; baseRemapped?: BaseRemap; notFollowed?: NotFollowed;
 }
 
 export type ThreadAnchorInput =

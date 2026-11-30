@@ -482,7 +482,7 @@ const TRIGGERS = {
     ok(await submissions.composeSubmission(id));
   },
   'sync-blocked': async (id) => {
-    await store.mutate(id, (r) => { r.followBlocked = { code: 'BASE_BEFORE_FORK', reason: 'x', headSha: 'f'.repeat(40) }; return { ok: true }; });
+    await store.mutate(id, (r) => { r.followBlocked = { code: 'BASE_NOT_FORK_POINT', reason: 'x', headSha: 'f'.repeat(40) }; return { ok: true }; });
   },
   hunks: async () => {},
   groups: async (id) => {

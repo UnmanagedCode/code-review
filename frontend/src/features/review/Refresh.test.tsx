@@ -75,6 +75,7 @@ test('the synced notice names the new round, the counts and a remapped base, and
   expect(notice.textContent).toContain('Branch synced — moved to round 2');
   expect(notice.textContent).toContain('Hunks 2 kept, 1 reset, 0 new; threads 3 moved, 1 drifted, 1 outdated.');
   expect(notice.textContent).toContain('Base aaaaaaa → ccccccc.');
+  expect(notice.dataset.variant).toBe('info');
   unmount();
   renderInReview(<RefreshControls />, { review: rv, round: 1, readOnly: true });
   expect(screen.queryByRole('alert', { name: 'Branch synced' })).toBeNull();
@@ -99,11 +100,12 @@ test('dismissing the synced notice hides it for that round only', async () => {
   expect(screen.getByRole('alert', { name: 'Branch synced' })).toBeTruthy();
 });
 
-// Invariant: a round synced with its base kept says the range includes upstream changes, and why.
+// Invariant: a round synced with its base kept is a warning (not the info notice) that says the range includes upstream changes, and why.
 test('a synced round whose base was not followed explains that the range includes upstream changes', () => {
-  renderInReview(<RefreshControls />, { review: review({ round: 2, synced: synced({ auto: false, notFollowed: { code: 'BASE_BEFORE_FORK', reason: 'base is an upstream commit' } }) }) });
+  renderInReview(<RefreshControls />, { review: review({ round: 2, synced: synced({ auto: false, notFollowed: { code: 'BASE_NOT_FORK_POINT', reason: 'base is an upstream commit' } }) }) });
   const notice = screen.getByRole('alert', { name: 'Branch synced' });
   expect(notice.textContent).toContain('Base kept: the range includes upstream changes — base is an upstream commit.');
+  expect(notice.dataset.variant).toBe('warning');
 });
 
 // Invariant: a blocked follow replaces the HEAD-moved cue with a banner giving the reason, the base a refresh keeps, and Refresh.
@@ -111,6 +113,7 @@ test('a blocked follow shows its banner with the reason and Refresh, instead of 
   const rv = review({ headMoved: true, target: { base: 'd'.repeat(40) }, followBlocked: { code: 'BASE_COMMIT_REWRITTEN', reason: 'base commit ddddddd has no unique counterpart', headSha: 'e'.repeat(40) } });
   renderInReview(<RefreshControls />, { review: rv });
   const banner = screen.getByRole('alert', { name: 'Sync not followed' });
+  expect(banner.dataset.variant).toBe('warning');
   expect(banner.textContent).toContain('Base commit ddddddd has no unique counterpart.');
   expect(banner.textContent).toContain('Refresh keeps base ddddddd');
   expect(within(banner).getByRole('button', { name: 'Refresh' })).toBeTruthy();
@@ -119,7 +122,7 @@ test('a blocked follow shows its banner with the reason and Refresh, instead of 
 
 // Invariant: the blocked banner is a refresh cue: none on a closed review or in a past-round view.
 test('no blocked banner where there is no refresh', () => {
-  const followBlocked = { code: 'BASE_BEFORE_FORK' as const, reason: 'x', headSha: 'e'.repeat(40) };
+  const followBlocked = { code: 'BASE_NOT_FORK_POINT' as const, reason: 'x', headSha: 'e'.repeat(40) };
   const { unmount } = renderInReview(<RefreshControls />, { review: review({ status: 'closed', followBlocked }) });
   expect(screen.queryByRole('alert', { name: 'Sync not followed' })).toBeNull();
   unmount();

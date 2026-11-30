@@ -149,19 +149,23 @@ test('an own-commit base changed by the rewrite blocks, visibly and once', async
   assert.equal(store.read(review.id).rev, rev);
 });
 
-test('an upstream base older than the fork point blocks BASE_BEFORE_FORK', async () => {
-  // Invariant: a commit base on the base branch that is not the old fork point is never moved (that would change what the range means): flagged, no round.
-  w = await world();
-  const root = w.repo.git('rev-parse', 'HEAD');
-  w.repo.commit({ 'm.txt': 'm1\n' }, 'm1');
-  const wt = w.addWorktree();
-  wt.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
-  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: root }, HUMAN));
-  sync(wt);
-  const got = ok(await reviews.getReview(review.id));
-  assert.deepEqual([got.review.round, got.review.followBlocked.code], [1, 'BASE_BEFORE_FORK']);
-  assert.equal(rounds(review.id).length, 1);
-});
+for (const which of ['older', 'newer']) {
+  test(`an upstream commit base ${which} than the old fork point blocks BASE_NOT_FORK_POINT`, async () => {
+    // Invariant: a commit base on the base branch that is not the old fork point (older, or newer: main advanced past the fork) is never moved (where it should go is unknown): flagged, no round, and the reason says what the base is.
+    w = await world();
+    const root = w.repo.git('rev-parse', 'HEAD');
+    if (which === 'older') w.repo.commit({ 'm.txt': 'm1\n' }, 'm1');
+    const wt = w.addWorktree();
+    wt.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
+    const base = which === 'older' ? root : w.repo.commit({ 'm.txt': 'm1\n' }, 'm1');
+    const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base }, HUMAN));
+    sync(wt);
+    const got = ok(await reviews.getReview(review.id));
+    assert.deepEqual([got.review.round, got.review.followBlocked.code], [1, 'BASE_NOT_FORK_POINT']);
+    assert.match(got.review.followBlocked.reason, new RegExp(`^base ${base.slice(0, 7)} is a commit of main other than the review's old fork point`));
+    assert.equal(rounds(review.id).length, 1);
+  });
+}
 
 test('a deleted branch base blocks REF_UNKNOWN', async () => {
   // Invariant: a ref base that no longer resolves when a rewrite is followed is a permanent refusal: recorded as followBlocked, and the read still answers.
@@ -305,4 +309,113 @@ test('patchIds pairs a rebased commit with its original and leaves a changed one
   assert.notEqual(ids.get(bySubject(wt, 'c2')), ids.get(c1));
   assert.equal((await git.patchIds(place, 'f'.repeat(40), main, head, 10)).has('f'.repeat(40)), false);
   assert.equal((await git.patchIds(place, c2, main, head, 1)).size, 2, 'the range is capped');
+});
+
+/** A worktree whose cc base branch is `name` (a branch at main), with two own commits. */
+async function onBaseBranch(name) {
+  w = await world();
+  w.repo.git('branch', name, 'main');
+  const wt = w.addWorktree();
+  w.cc.state.worktrees.app[0].baseBranch = name;
+  wt.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
+  wt.commit({ 'n.js': 'n1\n' }, 'c2');
+  const upstream = () => {
+    w.repo.commit({ 'up.txt': 'upstream\n' }, 'upstream');
+    w.repo.git('branch', '-f', name, 'main');
+    wt.git('rebase', '-q', name);
+  };
+  return { wt, upstream };
+}
+
+test('a branch base named all-hex is a ref: the review follows a rebase onto it with no remap', async () => {
+  // Invariant: ref-vs-commit is decided by resolution, not by shape: a branch named `deadbeef` (the default base of a worktree
+  // based on it) re-resolves through merge-base like any branch, so the follow moves the review and never blocks or remaps it.
+  const { upstream } = await onBaseBranch('deadbeef');
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  assert.equal(review.target.base, 'deadbeef');
+  upstream();
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.followBlocked, got.review.synced.baseRemapped, got.review.target.base], [2, null, null, 'deadbeef']);
+  assert.deepEqual(paths(got), ['a.js', 'n.js'], 'no upstream change in the range');
+});
+
+test('a manual refresh over a rebase onto an all-hex branch base reports no kept base', async () => {
+  // Invariant: Refresh plans an all-hex ref base as a ref too: synced, with neither notFollowed nor baseRemapped.
+  const { upstream } = await onBaseBranch('20240101');
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  upstream();
+  const res = ok(await reviews.refreshReview(review.id, HUMAN));
+  assert.deepEqual([res.round, res.synced, 'notFollowed' in res, 'baseRemapped' in res], [2, true, false, false]);
+  assert.equal(rounds(review.id).at(-1).sync.notFollowed, null);
+});
+
+test('open_review with the sha a review was opened on reuses it after a follow remapped its base', async () => {
+  // Invariant: reuse matches the base the review was opened with (requestedBase) as well as its current one, so a remap by a followed rewrite never makes open_review create a duplicate.
+  const { wt, c1 } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: c1 }, HUMAN));
+  sync(wt);
+  assert.notEqual(ok(await reviews.getReview(review.id)).review.target.base, c1);
+  const again = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: c1 }, HUMAN));
+  assert.deepEqual([again.reused, again.review.id], [true, review.id]);
+  const byNew = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: bySubject(wt, 'c1') }, HUMAN));
+  assert.deepEqual([byNew.reused, byNew.review.id], [true, review.id]);
+  assert.equal(store.list().length, 1);
+});
+
+test('a rewritten range whose diff is too large blocks DIFF_TOO_LARGE once; the next read costs only its PROBE', async () => {
+  // Invariant: a diff over the limit is final for that HEAD: recorded as followBlocked (review otherwise untouched), not retried, so later reads cost the one PROBE a read always costs and write nothing.
+  const { wt } = await branch();
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature' }, HUMAN));
+  const before = store.read(review.id);
+  sync(wt);
+  const tooLarge = { status: 422, body: { error: 'exec: output too large', code: 'EXEC_OUTPUT_TOO_LARGE', limitBytes: 1 } };
+  w.cc.state.execHook = (b) => (b.argv.includes('--full-index') ? tooLarge : null);
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.followBlocked.code, got.review.followBlocked.headSha], [1, 'DIFF_TOO_LARGE', wt.git('rev-parse', 'HEAD')]);
+  const stored = store.read(review.id);
+  assert.deepEqual({ ...stored, followBlocked: null, rev: before.rev }, before, 'only followBlocked changed');
+  const again = await execsOf(() => reviews.getReview(review.id));
+  ok(again.value);
+  assert.equal(again.execs.length, 1);
+  assert.ok(isProbe(again.execs[0]));
+  assert.equal(store.read(review.id).rev, stored.rev);
+});
+
+test('patchIds refuses anything but object names, before running anything', async () => {
+  // Invariant: the script hands its commits to git as revisions, so patchIds takes hex object names only (a value like `--output=…` would be an option): BAD_REF, and no exec.
+  const { wt, c1 } = await branch();
+  const place = { system: 'local', remoteId: null, path: wt.dir };
+  const head = wt.git('rev-parse', 'HEAD');
+  for (const args of [[`--output=${wt.dir}/x`, c1, head], [c1, '-p', head], [c1, c1, 'HEAD'], [c1, c1, `${head} --all`]]) {
+    const { value, execs } = await execsOf(() => git.patchIds(place, ...args, 10).catch((e) => e));
+    assert.equal(value.code, 'BAD_REF', JSON.stringify(args));
+    assert.equal(execs.length, 0);
+  }
+  assert.equal((await git.patchIds(place, c1, c1, head, 0).catch((e) => e)).code, 'INVALID_ARGUMENT');
+});
+
+test('a sha base on a merge commit follows a --rebase-merges rebase to the recreated merge', async () => {
+  // Invariant: a merge's patch id is its diff against its first parent (`-m --first-parent`), on both sides, so a merge
+  // base recreated by a merge-preserving rebase is found by patch id, and the range is still the commits after it.
+  w = await world();
+  const wt = w.addWorktree();
+  wt.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
+  wt.git('checkout', '-q', '-b', 'side');
+  wt.commit({ 'x.txt': 'x\n' }, 's1');
+  wt.commit({ 'y.txt': 'y\n' }, 's2');
+  wt.git('checkout', '-q', 'br-feature');
+  wt.git('merge', '-q', '--no-ff', '-m', 'merge side', 'side');
+  const merge = wt.git('rev-parse', 'HEAD');
+  wt.commit({ 'b.js': editLines({ 3: 'b-three' }, 10) }, 'c3');
+  const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base: merge }, HUMAN));
+  assert.deepEqual(paths(ok(await reviews.getReview(review.id))), ['b.js']);
+  w.repo.commit({ 'up.txt': 'upstream\n' }, 'upstream');
+  wt.git('rebase', '-q', '--rebase-merges', 'main');
+  const recreated = bySubject(wt, 'merge side');
+  assert.notEqual(recreated, merge);
+  assert.equal(wt.git('rev-list', '--parents', '-n1', recreated).split(' ').length, 3, 'still a merge');
+  const got = ok(await reviews.getReview(review.id));
+  assert.deepEqual([got.review.round, got.review.followBlocked, got.review.target.base], [2, null, recreated]);
+  assert.deepEqual(got.review.synced.baseRemapped, { from: merge, to: recreated });
+  assert.deepEqual(paths(got), ['b.js']);
 });

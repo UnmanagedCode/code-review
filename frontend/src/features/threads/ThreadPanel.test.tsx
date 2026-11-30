@@ -166,6 +166,31 @@ test('the Outdated tab shows each thread\'s place as a row that opens its compar
   expect(parseRoute(location.search)).toMatchObject({ compare: '1..2', file: 'src/a.ts', thread: 't-1' });
 });
 
+// Invariant: the live Outdated tab splits threads into Needs attention and Closed, and its badge counts only those needing attention; a closed row reads `closed`.
+test('the live Outdated tab splits Needs attention from Closed and its badge counts only threads needing attention', async () => {
+  const open = thread({ id: 't-1', status: 'outdated' });
+  const closed = thread({ id: 't-2', status: 'outdated', closed: { by: { kind: 'human' }, disposition: null } });
+  const files = [fileState({ threads: { open: 0, resolved: 0, outdated: 2 } })];
+  render(<ReviewProvider value={ctxValue({ files, outdatedThreads: [open, closed], fileDiff: { file: undefined } as never })}><ThreadPanel /></ReviewProvider>);
+  const user = userEvent.setup();
+  const tab = screen.getByRole('tab', { name: /^Outdated/ });
+  expect(tab.textContent).toBe('Outdated 1');
+  await user.click(tab);
+  expect(within(screen.getByRole('region', { name: 'Needs attention' })).getAllByRole('button', { name: /^outdated: / })).toHaveLength(1);
+  expect(within(screen.getByRole('region', { name: 'Closed' })).getAllByRole('button', { name: /^closed: / })).toHaveLength(1);
+});
+
+// Invariant: a past round lists its outdated threads flat, with no sections.
+test('a past round\'s Outdated tab lists its threads flat', async () => {
+  const files = [fileState({ threads: { open: 0, resolved: 0, outdated: 2 } })];
+  const ts = [thread({ id: 't-1', status: 'outdated' }), thread({ id: 't-2', status: 'outdated' })];
+  render(<ReviewProvider value={ctxValue({ files, round: 1, readOnly: true, pastView: true, outdatedThreads: ts, fileDiff: { file: undefined } as never })}><ThreadPanel /></ReviewProvider>);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('tab', { name: /^Outdated/ }));
+  expect(screen.queryByRole('region', { name: 'Needs attention' })).toBeNull();
+  expect(rows()).toHaveLength(2);
+});
+
 // Invariant: Focus on a thread the comparison does not place only focuses it: its anchor's side means the base there,
 // not round A's head, so navigating to file and lines would highlight the wrong snapshot.
 test('in a comparison, Focus on an unplaced thread adds only the thread to the route', async () => {

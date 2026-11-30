@@ -64,7 +64,7 @@ export function renderThreads(threads) {
   const blocks = threads.map((t) => {
     const a = t.anchor;
     const where = a.kind === 'lines' ? `${clean(anchorLabel(a))} (${a.side})${a.hunkId ? ` · hunk h:${a.hunkId}` : ''}` : clean(anchorLabel(a));
-    const out = [`[${t.id}] ${t.kind}${t.severity ? `/${t.severity}` : ''} · ${t.status} · ${where} · by ${who(t.openedBy)}${a.drifted ? ' · drifted' : ''}${t.resolveProposed ? ' · resolution proposed' : ''}${t.disposition ? ` · ${t.disposition}` : ''}`, `link: ${t.link}`];
+    const out = [`[${t.id}] ${t.kind}${t.severity ? `/${t.severity}` : ''} · ${t.status}${t.closed ? ` · closed${t.closed.disposition ? ` (${t.closed.disposition})` : ''}` : ''} · ${where} · by ${who(t.openedBy)}${a.drifted ? ' · drifted' : ''}${t.resolveProposed ? ' · resolution proposed' : ''}${t.disposition && t.status !== 'outdated' ? ` · ${t.disposition}` : ''}`, `link: ${t.link}`];
     if (t.anchorLines) out.push(...fence(t.anchorLines.map((l, i) => `${String(a.startLine + i).padStart(4)}  ${l}`)));
     for (const m of t.messages) {
       out.push(`— ${who(m.author)}:`, m.body);
@@ -94,7 +94,7 @@ export function renderHunk(path, entry, { binary = false, tooLarge = false } = {
 /** Ack of `annotate` (`verb` 'started') or `reply` (`verb` 'replied on') for the thread as it now stands. */
 export function renderThreadWrite(verb, t) {
   if (verb === 'started') return `started thread ${t.id} · ${t.kind}${t.severity ? `/${t.severity}` : ''} · ${t.status} · on ${clean(anchorLabel(t.anchor))}`;
-  const state = t.status === 'resolved' ? `resolved${t.disposition ? ` (${t.disposition})` : ''}` : t.resolveProposed ? 'resolution proposed to the human' : t.status;
+  const state = t.status === 'resolved' ? `resolved${t.disposition ? ` (${t.disposition})` : ''}` : t.closed ? `closed${t.closed.disposition ? ` (${t.closed.disposition})` : ''}` : t.resolveProposed ? 'resolution proposed to the human' : t.status;
   return `${verb} thread ${t.id} (${t.messages.at(-1).id}) · ${state}`;
 }
 

@@ -27,6 +27,8 @@ export interface Thread {
   /** Null unless the thread is open in the live view: past rounds and comparisons carry none. */
   state: ThreadState | null;
   disposition: 'fixed' | 'dismissed' | null; resolveProposed: boolean; anchor: Anchor;
+  /** Outdated threads only; always null in past rounds and comparisons. */
+  closed: { by: Author; disposition: 'fixed' | 'dismissed' | null } | null;
   openedBy: Author; unread: number; messages: Message[];
   /** Round views only: messages written after that round (not shown). */
   laterMessages?: number;

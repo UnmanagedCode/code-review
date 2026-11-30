@@ -91,7 +91,7 @@ export function apiRouter() {
   r.post('/reviews/:id/accept-file', route((req) => reviews.acceptFile(req.params.id, req.body?.file, req.body?.hunkIds)));
   r.post('/reviews/:id/threads', route((req) => threads.annotate(req.params.id, HUMAN, req.body ?? {})));
   r.post('/reviews/:id/threads/:tid/messages', route((req) => threads.reply(req.params.id, HUMAN, req.params.tid, req.body ?? {})));
-  r.patch('/reviews/:id/threads/:tid', route((req) => threads.setThreadStatus(req.params.id, req.params.tid, req.body ?? {})));
+  r.patch('/reviews/:id/threads/:tid', route((req) => threads.patchThread(req.params.id, req.params.tid, req.body ?? {})));
   r.post('/reviews/:id/refresh', route((req) => reviews.refreshReview(req.params.id, HUMAN)));
   r.post('/reviews/:id/submissions/preview', route((req) => submissions.previewSubmission(req.params.id, req.body ?? {})));
   r.post('/reviews/:id/submissions', route((req) => submissions.composeSubmission(req.params.id, req.body ?? {})));

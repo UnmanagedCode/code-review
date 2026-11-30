@@ -42,6 +42,8 @@ export function useReviewActions() {
     reply: (tid: string, body: string) => guard(async () => landed(await ep.replyThread(id, tid, body))),
     setStatus: (tid: string, status: 'open' | 'resolved', disposition?: 'fixed' | 'dismissed') =>
       guard(async () => landed(await ep.setThreadStatus(id, tid, status, disposition))),
+    setClosed: (tid: string, closed: boolean, disposition?: 'fixed' | 'dismissed') =>
+      guard(async () => landed(await ep.setThreadClosed(id, tid, closed, disposition))),
     /** One thread (at most once per review version and visit, see `readMarks.ts`), or the whole review. */
     markRead: (threadId?: string) => {
       if (threadId !== undefined && !claimMark(id, threadId, version)) return Promise.resolve(undefined);

@@ -41,11 +41,42 @@ test('a resolved thread offers Reopen', async () => {
   await waitFor(() => expect(patchBody(net)).toEqual({ status: 'open' }));
 });
 
-test('an outdated thread has no status controls but keeps a reply box, and says where it was', () => {
+// Invariant: an unclosed outdated thread offers Close (never Resolve or Reopen), keeps its reply box, and says where it was.
+test('an outdated thread offers Close, not Resolve, keeps a reply box, and says where it was', () => {
   renderInReview(<ThreadCard thread={thread({ status: 'outdated', anchor: linesAnchor({ startLine: 10, endLine: 14, round: 2 }) })} />);
   expect(screen.getByText('outdated · was L10–L14 (new) at round 2')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Resolve|Reopen/ })).toBeNull();
   expect(screen.getByLabelText('Reply')).toBeTruthy();
+});
+
+// Invariant: closing or reopening an outdated thread PATCHes {closed} (a finding adds its disposition), never {status}.
+test('Close on an outdated thread sends closed, not status', async () => {
+  const user = userEvent.setup();
+  const reply = { thread: thread(), fileSig: { path: 'src/a.ts', sig: 's-2' } };
+  const bodies: unknown[] = [];
+  for (const [t, label] of [
+    [thread({ status: 'outdated' }), 'Close'],
+    [thread({ status: 'outdated', kind: 'finding', severity: 'major' }), 'Close as fixed'],
+    [thread({ status: 'outdated', closed: { by: { kind: 'human' }, disposition: null } }), 'Reopen'],
+  ] as const) {
+    const net = stubFetch({ 'PATCH api/reviews/r-1/threads/t-1': reply });
+    const { unmount } = renderInReview(<ThreadCard thread={t} />);
+    await user.click(screen.getByRole('button', { name: label }));
+    await waitFor(() => expect(patchBody(net)).toBeTruthy());
+    bodies.push(patchBody(net));
+    unmount();
+  }
+  expect(bodies).toEqual([{ closed: true }, { closed: true, disposition: 'fixed' }, { closed: false }]);
+});
+
+// Invariant: an agent's proposal on an unclosed outdated thread shows the closing banner; once closed, no banner.
+test('an agent\'s proposal on an unclosed outdated thread shows the closing banner; a closed one shows none', () => {
+  const { unmount } = renderInReview(<ThreadCard thread={thread({ status: 'outdated', resolveProposed: true })} />);
+  expect(screen.getByText('An agent proposes closing this outdated thread.')).toBeTruthy();
+  unmount();
+  renderInReview(<ThreadCard thread={thread({ status: 'outdated', resolveProposed: true, closed: { by: { kind: 'human' }, disposition: null } })} />);
+  expect(screen.queryByText(/An agent proposes/)).toBeNull();
 });
 
 test('resolveProposed shows a banner and a proposing message is badged', () => {
@@ -134,7 +165,9 @@ test.each([
   ['an open comment', thread(), ['Resolve']],
   ['an open finding', thread({ kind: 'finding', severity: 'major' }), ['Resolve as fixed', 'Resolve as dismissed']],
   ['a resolved thread', thread({ status: 'resolved' }), ['Reopen']],
-  ['an outdated thread', thread({ status: 'outdated' }), []],
+  ['an outdated thread', thread({ status: 'outdated' }), ['Close']],
+  ['an outdated finding', thread({ status: 'outdated', kind: 'finding', severity: 'major' }), ['Close as fixed', 'Close as dismissed']],
+  ['a closed outdated thread', thread({ status: 'outdated', closed: { by: { kind: 'human' }, disposition: null } }), ['Reopen']],
 ])('Reply and the status controls share one Thread actions group: %s', (_name, t, controls) => {
   renderInReview(<ThreadCard thread={t} />);
   const group = screen.getByRole('group', { name: 'Thread actions' });

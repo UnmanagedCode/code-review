@@ -10,15 +10,17 @@ import { threadPlace } from './ThreadCard';
 import { ThreadStateChip } from './ThreadStateChip';
 
 /** What a list row needs of a thread: a `ThreadDigest` (open threads) has all of it, `rowOf` maps a full `Thread` to it. */
-export type ThreadRowModel = Pick<ThreadDigest, 'id' | 'kind' | 'severity' | 'state' | 'anchor' | 'unread'> & {
+export type ThreadRowModel = Pick<ThreadDigest, 'id' | 'kind' | 'severity' | 'state' | 'anchor' | 'unread' | 'resolveProposed'> & {
   status: Thread['status'];
+  /** Set for a closed outdated thread; a digest (an open thread) has none. */
+  closed?: boolean;
   last: { at: string; preview: string };
 };
 
 /** A full thread as a row: the last message's raw body is the preview (the row's CSS clips it to a line). */
 export function rowOf(t: Thread): ThreadRowModel {
   const last = t.messages[t.messages.length - 1];
-  return { id: t.id, kind: t.kind, severity: t.severity, state: t.state, status: t.status, anchor: t.anchor, unread: t.unread, last: { at: last.at, preview: last.body } };
+  return { id: t.id, kind: t.kind, severity: t.severity, state: t.state, status: t.status, closed: t.closed !== null, resolveProposed: t.resolveProposed, anchor: t.anchor, unread: t.unread, last: { at: last.at, preview: last.body } };
 }
 
 /**
@@ -27,7 +29,8 @@ export function rowOf(t: Thread): ThreadRowModel {
  */
 export function ThreadRow({ row, guide, now = Date.now() }: { row: ThreadRowModel; guide: GuideView | null; now?: number }) {
   const place = shortPlace(row.anchor, guide);
-  const label = row.state ? STATE_LABEL[row.state] : row.status;
+  const outdatedLabel = row.status !== 'outdated' ? row.status : row.closed ? 'closed' : row.resolveProposed ? 'close proposed' : 'outdated';
+  const label = row.state ? STATE_LABEL[row.state] : outdatedLabel;
   const actions = useReviewActions();
   const open = () => {
     // An outdated thread opens a comparison whose panel replaces this list, so no card is left to mark it read.
@@ -43,7 +46,7 @@ export function ThreadRow({ row, guide, now = Date.now() }: { row: ThreadRowMode
       onClick={open}
     >
       <span className="flex min-w-0 items-center gap-1.5">
-        {row.state ? <ThreadStateChip state={row.state} /> : <Badge variant="secondary">{row.status}</Badge>}
+        {row.state ? <ThreadStateChip state={row.state} /> : <Badge variant="secondary">{label}</Badge>}
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{place}</span>
         <KindBadge kind={row.kind} severity={row.severity} />
         <span className="shrink-0 text-xs text-muted-foreground">{ageLabel(row.last.at, now)}</span>

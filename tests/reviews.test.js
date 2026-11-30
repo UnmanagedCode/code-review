@@ -687,3 +687,21 @@ test('no round view carries hunkIds: round view, round diff and comparison answe
   const cmp = ok(await compareRounds(review.id, { from: 1, to: 2 }));
   assert.ok(!('hunkIds' in cmp.from) && !('hunkIds' in cmp.to));
 });
+
+// Invariant: a resolved thread that goes outdated on refresh keeps its resolution and gains closed = the resolution's author and seq, with its disposition.
+test('refresh: a resolved thread that goes outdated keeps its resolution as its close', async () => {
+  const { wt, review } = await (async () => {
+    const wt = w.addWorktree();
+    wt.commit({ 'a.js': editLines({ 2: 'top-edit', 18: 'bottom-edit' }) });
+    return { wt, review: ok(await open()).review };
+  })();
+  const t = ok(await threads.annotate(review.id, HUMAN, { anchor: { kind: 'lines', file: 'a.js', side: 'new', startLine: 10, endLine: 10 }, kind: 'finding', severity: 'minor', body: 'x' })).thread;
+  ok(await threads.setThreadStatus(review.id, t.id, { status: 'resolved', disposition: 'fixed' }));
+  const resolution = storedThread(review.id, t.id).resolution;
+  wt.commit({ 'a.js': editLines({ 2: 'top-edit-again', 18: 'bottom-edit', 7: 'q7', 8: 'q8', 9: 'q9', 10: 'q10', 11: 'q11', 12: 'q12', 13: 'q13', 14: 'q14' }) });
+  assert.equal(ok(await reviews.refreshReview(review.id, HUMAN)).threads.outdated, 1);
+  const after = storedThread(review.id, t.id);
+  assert.equal(after.status, 'outdated');
+  assert.deepEqual(after.closed, { by: resolution.by, seq: resolution.seq, disposition: 'fixed' });
+  assert.deepEqual([after.resolution, after.disposition], [resolution, 'fixed']);
+});

@@ -167,3 +167,17 @@ test('an open group thread is in openThreads and counts.threadStates, which stil
   assert.deepEqual(d.review.counts.threadStates, { awaitingHuman: 1, verifyResolution: 0, unsent: 1, awaitingAgent: 0 });
   assert.equal(d.review.counts.threads.open, 2);
 });
+
+// Invariant: an agent's close of an outdated thread is a `resolved` activity event, while a human's close is no agent event at all.
+test('an agent\'s close of an outdated thread is a resolved event in the activity feed', async () => {
+  const { wt, id } = await open();
+  const t = ok(await threads.annotate(id, author, { anchor: at('a.js', 10), kind: 'comment', body: 'opens' })).thread;
+  const human = ok(await threads.annotate(id, author, { anchor: at('a.js', 11), kind: 'comment', body: 'second' })).thread;
+  wt.commit({ 'a.js': editLines({ 2: 'top-edit-again', 18: 'bottom-edit', 7: 'q7', 8: 'q8', 9: 'q9', 10: 'q10', 11: 'q11', 12: 'q12', 13: 'q13', 14: 'q14' }) });
+  ok(await reviews.refreshReview(id, HUMAN));
+  ok(await threads.reply(id, author, t.id, { body: 'gone', resolve: true }));
+  ok(await threads.patchThread(id, human.id, { closed: true }));
+  const { activity } = await detail(id);
+  assert.deepEqual(activity.filter((a) => a.thread.id === t.id).map((a) => a.event), ['resolved', 'opened']);
+  assert.deepEqual(activity.filter((a) => a.thread.id === human.id).map((a) => a.event), ['opened']);
+});

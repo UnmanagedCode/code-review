@@ -105,6 +105,15 @@ test('shared sub-schemas are one shape: the review in open_review and get_review
   for (const k of Object.keys(plain)) if (k !== 'messages') assert.deepEqual(rest[k], plain[k], k);
 });
 
+test('every Thread schema (list_threads, annotate, reply) requires closed, and requires every property it declares', () => {
+  // Invariant: `closed` is always present in a Thread reply, so dropping it from `required` (or adding a property without requiring it) fails here.
+  const threadSchemas = [schemaOf('list_threads').properties.threads.items, schemaOf('annotate').properties.thread, schemaOf('reply').properties.thread];
+  for (const t of threadSchemas) {
+    assert.ok(t.required.includes('closed'));
+    assert.deepEqual([...t.required].sort(), Object.keys(t.properties).sort());
+  }
+});
+
 test('handlers, views and the manifest name the same tools', () => {
   // Invariant: a tool added to one of the three is added to all of them.
   const names = manifest.mcp.tools.map((t) => t.name).sort();
@@ -459,4 +468,21 @@ test('annotate with no severity omits it from the ack; a reply that resolves a c
   assert.match(await text('annotate', args), /^started thread t\d+ · comment · open · on a\.js#L2$/);
   const id = (await json('annotate', args)).thread.id;
   assert.match(await text('reply', { review: review.id, thread: id, body: 'done', resolve: true }), new RegExp(`^replied on thread ${id} \\(m\\d+\\) · resolved$`));
+});
+
+// Invariant: an agent's reply that closes an outdated finding validates against the outputSchema with `closed` (status stays outdated); the reply text and a list_threads header both say it closed, with the disposition.
+test('reply closing an outdated finding carries closed and says closed (fixed); list_threads headers read outdated · closed (dismissed)', async () => {
+  const { wt, review } = await reviewOnFeature();
+  const anno = async (startLine) => (await json('annotate', { review: review.id, anchor: 'lines', kind: 'finding', severity: 'minor', body: 'f', file: 'a.js', startLine })).thread;
+  const [a, b] = [await anno(9), await anno(10)];
+  assert.equal(a.closed, null);
+  wt.commit({ 'a.js': editLines({ 2: 'top-edit-again', 18: 'bottom-edit', 7: 'q7', 8: 'q8', 9: 'q9', 10: 'q10', 11: 'q11', 12: 'q12', 13: 'q13', 14: 'q14' }) });
+  await json('refresh_review', { review: review.id }, cond);
+  const close = { review: review.id, body: 'gone', resolve: true };
+  const got = (await json('reply', { ...close, thread: a.id, disposition: 'fixed' })).thread;
+  assert.deepEqual([got.status, got.closed.disposition, got.closed.by.sessionId, got.disposition], ['outdated', 'fixed', 's-rev', null]);
+  assert.match(await text('reply', { ...close, thread: b.id, disposition: 'dismissed' }), /closed \(dismissed\)/);
+  const listed = await json('list_threads', { review: review.id, status: 'outdated' });
+  assert.deepEqual(listed.threads.map((t) => t.closed.disposition), ['fixed', 'dismissed']);
+  assert.match(await text('list_threads', { review: review.id, status: 'outdated' }), /outdated · closed \(dismissed\)/);
 });

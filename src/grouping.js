@@ -1,6 +1,7 @@
 import { Refusal } from './refusals.js';
 import { MAX_BODY_CHARS } from './threads.js';
 import { currentRound } from './context.js';
+import { goOutdated } from './outdated.js';
 import { verdictOf, tally, unreadOf, threadView } from './rollup.js';
 
 export const MAX_GROUP_TITLE_CHARS = 200;
@@ -62,7 +63,7 @@ function retire(review, g, reason, round) {
   review.retiredGroups.push({ ...g, retiredIn: round, reason });
   let outdated = 0;
   for (const t of review.threads) {
-    if (onGroup(t, g) && t.status !== 'outdated') { t.status = 'outdated'; outdated++; }
+    if (onGroup(t, g) && t.status !== 'outdated') { goOutdated(t); outdated++; }
   }
   return outdated;
 }

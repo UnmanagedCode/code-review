@@ -21,12 +21,13 @@ export function threadsAt(review, n) {
     const then = {
       ...t, messages, laterMessages: t.messages.length - messages.length,
       humanReadSeq: Infinity, resolveProposed: false,
+      closed: null, // closing an outdated thread is a live-review act: no past view shows it
     };
     if (t.status === 'outdated' && n > last.round) {
       threads.push({ ...then, anchor: last });
       continue;
     }
-    // Going outdated changes nothing but the status, so `resolution` still tells what it was before.
+    // Going outdated changes only status (a resolved thread also gains closed), and closing changes only closed, so resolution still tells what it was before.
     then.status = t.status === 'outdated' ? (t.resolution ? 'resolved' : 'open') : t.status;
     threads.push({ ...then, anchor: chain.findLast((a) => a.round <= n) });
   }

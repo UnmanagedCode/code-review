@@ -92,8 +92,8 @@ test('anchors and past anchors with no kind become lines anchors', async () => {
 test('a review whose anchors all carry a kind, file and review anchors included, is not rewritten, nor is a migrated one', async () => {
   // Invariant: anchorKinds self-checks kind === undefined, so a second run (or a current review) leaves the file byte-identical.
   const kinds = [
-    { id: 't1', messages: [], anchor: { kind: 'file', file: 'a.js', round: 2 }, pastAnchors: [{ kind: 'file', file: 'b.js', round: 1 }] },
-    { id: 't2', messages: [], anchor: { kind: 'review', round: 1 }, pastAnchors: [] },
+    { id: 't1', messages: [], closed: null, anchor: { kind: 'file', file: 'a.js', round: 2 }, pastAnchors: [{ kind: 'file', file: 'b.js', round: 1 }] },
+    { id: 't2', messages: [], closed: null, anchor: { kind: 'review', round: 1 }, pastAnchors: [] },
   ];
   seed('r-000000000a', { current: true, lastActivityAt: '2026-02-01T00:00:00.000Z', agentSeq: 0, lastViewedSeq: 0, threads: kinds });
   seed('r-000000000b', { threads: [{ id: 't1', messages: [], anchor: { file: 'a.js', side: 'new', startLine: 1, endLine: 1, round: 1 }, pastAnchors: [] }] });
@@ -188,6 +188,28 @@ test('rounds gain a null hunkIds and reviews an empty viewedFiles; stored values
   const [a, b] = stored();
   assert.deepEqual(a.rounds.map((r) => r.hunkIds), [null, ['h1', 'h2']]);
   assert.deepEqual([a.viewedFiles, b.viewedFiles, b.rounds[0].hunkIds], [{}, { 'a.js': ['h1'] }, null]);
+  const bytes = fs.readFileSync(fileOf('r-000000000a'));
+  await migrateStore();
+  assert.deepEqual(fs.readFileSync(fileOf('r-000000000a')), bytes);
+});
+
+test('threads gain closed: an outdated thread with a resolution carries it, any other gets null; a second run writes nothing', async () => {
+  // Invariant: closedField writes only where `closed` is undefined; carriedClose (resolution's author and seq, thread disposition) applies only to an outdated thread that has a resolution.
+  const resolution = { by: AGENT, seq: 4 };
+  const thread = (id, extra) => ({ id, status: 'open', resolution: null, disposition: null, messages: [msg(1, '2026-01-01T00:00:00.000Z')], ...extra });
+  seed('r-000000000a', { current: true, lastActivityAt: '2026-02-01T00:00:00.000Z', agentSeq: 0 });
+  const file = JSON.parse(fs.readFileSync(fileOf('r-000000000a'), 'utf8'));
+  file.threads = [
+    thread('t1', { status: 'outdated', resolution, disposition: 'fixed' }),
+    thread('t2', { status: 'outdated' }),
+    thread('t3', { status: 'resolved', resolution, disposition: 'fixed' }),
+    thread('t4'),
+    thread('t5', { status: 'outdated', closed: { by: HUMAN, seq: 7, disposition: null } }),
+  ];
+  fs.writeFileSync(fileOf('r-000000000a'), JSON.stringify(file));
+  await migrateStore();
+  const [a] = stored();
+  assert.deepEqual(a.threads.map((t) => t.closed), [{ by: AGENT, seq: 4, disposition: 'fixed' }, null, null, null, { by: HUMAN, seq: 7, disposition: null }]);
   const bytes = fs.readFileSync(fileOf('r-000000000a'));
   await migrateStore();
   assert.deepEqual(fs.readFileSync(fileOf('r-000000000a')), bytes);

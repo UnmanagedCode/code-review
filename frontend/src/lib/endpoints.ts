@@ -88,6 +88,8 @@ export const replyThread = (id: string, tid: string, body: string) =>
   api<{ thread: Thread; fileSig: FileSig | null }>(`${r(id)}/threads/${encodeURIComponent(tid)}/messages`, json('POST', { body }));
 export const setThreadStatus = (id: string, tid: string, status: 'open' | 'resolved', disposition?: 'fixed' | 'dismissed') =>
   api<{ thread: Thread; fileSig: FileSig | null }>(`${r(id)}/threads/${encodeURIComponent(tid)}`, json('PATCH', { status, ...(disposition ? { disposition } : {}) }));
+export const setThreadClosed = (id: string, tid: string, closed: boolean, disposition?: 'fixed' | 'dismissed') =>
+  api<{ thread: Thread; fileSig: FileSig | null }>(`${r(id)}/threads/${encodeURIComponent(tid)}`, json('PATCH', { closed, ...(disposition ? { disposition } : {}) }));
 export const refresh = (id: string) => api<RefreshReport>(`${r(id)}/refresh`, json('POST'));
 export const compose = (id: string, note?: string) => api<{ submission: Submission }>(`${r(id)}/submissions`, json('POST', { note }));
 export const previewRound = (id: string, note?: string) => api<{ recap: RoundRecap }>(`${r(id)}/submissions/preview`, json('POST', { note }));

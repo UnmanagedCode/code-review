@@ -37,6 +37,7 @@ export function agentActivity(review) {
       let event = 'replied';
       if (i === 0) event = 'opened';
       else if (t.resolution && m.seq === t.resolution.seq && t.resolution.by.kind !== 'human') event = 'resolved';
+      else if (t.closed && m.seq === t.closed.seq && t.closed.by.kind !== 'human') event = 'resolved';
       else if (m.proposeResolve) event = 'proposed-resolution';
       items.push({ seq: m.seq, at: m.at, actor: m.author, event, thread: { id: t.id, kind: t.kind, severity: t.severity, anchor: anchorView(t.anchor) } });
     });

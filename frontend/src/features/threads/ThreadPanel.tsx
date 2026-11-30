@@ -161,6 +161,8 @@ function ReviewThreadPanel({ active }: { active: boolean }) {
   const resolvedRows = live && status !== 'open' && !need ? byPlace(pool.filter((t) => t.status === 'resolved' && ownedBy(t, owner)), ctx.files, ctx.guide).map(rowOf) : [];
   const flatRows = live ? [] : byPlace(pool.filter((t) => (status === 'all' || t.status === status) && ownedBy(t, owner)), ctx.files, ctx.guide).map(rowOf);
   const allRows = live ? [...openRows, ...resolvedRows] : flatRows;
+  const attention = outdated.filter((t) => !t.closed);
+  const closedOnes = outdated.filter((t) => t.closed);
   const nextUnread = allRows.find((r) => r.unread > 0);
   const waiting = index.loading && !index.threads.length;
   const resolvedPart = live && status !== 'open' && !need && (waiting ? <Loading label="Loading threads" rows={3} />
@@ -171,7 +173,7 @@ function ReviewThreadPanel({ active }: { active: boolean }) {
         <TabsList aria-label="Thread filter" className={FILTER_TABS} onFocus={showFocusedTab}>
           <TabsTrigger value="file">This file</TabsTrigger>
           <TabsTrigger value="all">All <Badge variant="secondary">{allRows.length}</Badge></TabsTrigger>
-          <TabsTrigger value="outdated">Outdated <Badge variant="secondary">{outdated.length}</Badge></TabsTrigger>
+          <TabsTrigger value="outdated">Outdated <Badge variant="secondary">{ctx.pastView ? outdated.length : attention.length}</Badge></TabsTrigger>
           <TabsTrigger value="review">Review <Badge variant="secondary">{ctx.reviewThreads.length}</Badge></TabsTrigger>
           {dropped.length > 0 && <TabsTrigger value="dropped">Dropped <Badge variant="secondary">{dropped.length}</Badge></TabsTrigger>}
         </TabsList>
@@ -205,7 +207,13 @@ function ReviewThreadPanel({ active }: { active: boolean }) {
                 : flatRows.length ? <ThreadList rows={flatRows} full={full} /> : <Empty title="No threads" />)}
           </TabsContent>
           <TabsContent value="outdated">
-            {gate ?? (outdated.length ? <ThreadList rows={outdated.map(rowOf)} full={full} /> : <Empty title="No outdated threads" />)}
+            {gate ?? (!outdated.length ? <Empty title="No outdated threads" />
+              : !ctx.pastView ? (
+                <>
+                  {attention.length > 0 && <Section label="Needs attention" count={attention.length}><ThreadList rows={attention.map(rowOf)} full={full} /></Section>}
+                  {closedOnes.length > 0 && <Section label="Closed" count={closedOnes.length}><ThreadList rows={closedOnes.map(rowOf)} full={full} /></Section>}
+                </>
+              ) : <ThreadList rows={outdated.map(rowOf)} full={full} />)}
           </TabsContent>
           <TabsContent value="review">
             {!ctx.readOnly && (

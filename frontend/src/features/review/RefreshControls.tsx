@@ -9,6 +9,7 @@ import { Spinner } from '@/features/common/States';
 
 const short = (sha: string) => sha.slice(0, 7);
 const baseOf = (review: ReviewSummary) => (review.target as { base?: string }).base ?? '';
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** What became of the base over a history rewrite, as one sentence; null when it is a branch (it moves by itself). */
 function baseText(baseRemapped: BaseRemap | null, notFollowed: NotFollowed | null): string | null {
@@ -26,14 +27,14 @@ function SyncedNotice({ review }: { review: ReviewSummary }) {
   return (
     <Alert variant={s.notFollowed ? 'warning' : 'info'} className="mx-3 mt-3 w-auto" aria-label="Branch synced">
       {s.notFollowed ? <TriangleAlertIcon /> : <GitBranchIcon />}
-      <AlertTitle className="line-clamp-none">Branch synced — moved to round {s.round}</AlertTitle>
-      <AlertDescription className="flex-row items-start">
-        <span className="flex-1">
+      <AlertTitle className="line-clamp-none pr-7">Branch synced — moved to round {s.round}</AlertTitle>
+      <AlertDescription>
+        <span>
           {`Hunks ${s.hunks.kept} kept, ${s.hunks.reset} reset, ${s.hunks.new} new; threads ${s.threads.moved} moved, ${s.threads.drifted} drifted, ${s.threads.outdated} outdated.`}
           {base && <> {base}</>}
         </span>
-        <Button size="icon-sm" variant="ghost" aria-label="Dismiss sync notice" onClick={() => dismissSyncNotice(review.id, s.round)}><XIcon /></Button>
       </AlertDescription>
+      <Button size="icon-sm" variant="ghost" className="absolute top-2 right-2" aria-label="Dismiss sync notice" onClick={() => dismissSyncNotice(review.id, s.round)}><XIcon /></Button>
     </Alert>
   );
 }
@@ -61,7 +62,7 @@ export function RefreshControls() {
           <TriangleAlertIcon />
           <AlertTitle className="line-clamp-none">History was rewritten (sync/rebase), but this review can’t follow it</AlertTitle>
           <AlertDescription>
-            <span>{blocked.reason}. Refresh keeps base {short(baseOf(review))}, so the range will include upstream changes.</span>
+            <span>{sentence(blocked.reason)}. Refresh keeps base {short(baseOf(review))}, so the range will include upstream changes.</span>
             {button}
           </AlertDescription>
         </Alert>

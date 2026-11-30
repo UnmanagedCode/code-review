@@ -111,7 +111,7 @@ test('a blocked follow shows its banner with the reason and Refresh, instead of 
   const rv = review({ headMoved: true, target: { base: 'd'.repeat(40) }, followBlocked: { code: 'BASE_COMMIT_REWRITTEN', reason: 'base commit ddddddd has no unique counterpart', headSha: 'e'.repeat(40) } });
   renderInReview(<RefreshControls />, { review: rv });
   const banner = screen.getByRole('alert', { name: 'Sync not followed' });
-  expect(banner.textContent).toContain('base commit ddddddd has no unique counterpart');
+  expect(banner.textContent).toContain('Base commit ddddddd has no unique counterpart.');
   expect(banner.textContent).toContain('Refresh keeps base ddddddd');
   expect(within(banner).getByRole('button', { name: 'Refresh' })).toBeTruthy();
   expect(screen.queryByText(/HEAD moved/)).toBeNull();

@@ -14,10 +14,11 @@ export const FOLLOW_MAX_COMMITS = 500;
 /**
  * Whether a range base names a commit rather than a ref: a commit never moves by itself, so a rewrite must remap it. Decided
  * by resolution, not by shape: a branch may be named all-hex (`deadbeef`). A full-length hex name is always an object name
- * to git; a shorter hex one is a ref when it resolves to one (one read-only exec, on the follow path only).
+ * to git; a shorter hex one (git accepts abbreviations from 4) is a ref when it resolves to one (one read-only exec, on the
+ * follow path only).
  */
 async function isShaBase(place, base) {
-  if (!/^[0-9a-f]{7,64}$/.test(base)) return false;
+  if (!/^[0-9a-f]{4,64}$/.test(base)) return false;
   if (base.length === 40 || base.length === 64) return true;
   return (await git.refOf(place, base)) === null;
 }
@@ -98,7 +99,12 @@ export const followSync = (id, { fromHead, toHead }, scope) => inReview(id, asyn
     return { moved: false, blocked: true };
   };
   const co = await env.checkout();
-  const plan = await planBase(co.place, review, co, toHead);
+  // The plan's patch ids and the new round's diff can both be over the size limit: final for this HEAD, so it blocks.
+  const tooLarge = (what) => (e) => {
+    if (e instanceof Refusal && e.code === TOO_LARGE) return { blocked: { code: e.code, reason: `${what} is too large to read: ${e.message}` } };
+    throw e;
+  };
+  const plan = await planBase(co.place, review, co, toHead).catch(tooLarge('the rewritten history'));
   if (plan.blocked) return block(plan.blocked);
   let shas;
   try { shas = await resolveTarget(co.place, 'range', { base: plan.base }); } catch (e) {
@@ -107,11 +113,8 @@ export const followSync = (id, { fromHead, toHead }, scope) => inReview(id, asyn
   }
   if (shas.headSha !== toHead) return idle; // HEAD moved again since the read saw it: the next read follows
   // Built before anything changes, so a diff over the limit blocks with the review untouched.
-  let next;
-  try { next = await buildSnapshot({ kind: 'range', repo: co.place, checkout: co.place, ...shas }); } catch (e) {
-    if (e instanceof Refusal && e.code === TOO_LARGE) return block({ code: e.code, reason: `the rewritten range's diff is too large to show: ${e.message}` });
-    throw e;
-  }
+  const next = await buildSnapshot({ kind: 'range', repo: co.place, checkout: co.place, ...shas }).catch(tooLarge("the rewritten range's diff"));
+  if (next.blocked) return block(next.blocked);
   await advanceRange(review, env, co, shas, { actor: SYSTEM, sync: { auto: true, baseRemapped: plan.baseRemapped }, next });
   if (plan.baseRemapped) remapBase(review, plan.baseRemapped);
   return { moved: true, blocked: false };

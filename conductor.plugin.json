@@ -455,8 +455,7 @@
                             "BASE_NOT_FORK_POINT",
                             "BASE_COMMIT_REWRITTEN",
                             "REF_UNKNOWN",
-                            "NO_COMMON_ANCESTOR",
-                            "DIFF_TOO_LARGE"
+                            "NO_COMMON_ANCESTOR"
                           ]
                         },
                         "reason": {
@@ -988,8 +987,7 @@
                             "BASE_NOT_FORK_POINT",
                             "BASE_COMMIT_REWRITTEN",
                             "REF_UNKNOWN",
-                            "NO_COMMON_ANCESTOR",
-                            "DIFF_TOO_LARGE"
+                            "NO_COMMON_ANCESTOR"
                           ]
                         },
                         "reason": {
@@ -2900,8 +2898,7 @@
                     "BASE_NOT_FORK_POINT",
                     "BASE_COMMIT_REWRITTEN",
                     "REF_UNKNOWN",
-                    "NO_COMMON_ANCESTOR",
-                    "DIFF_TOO_LARGE"
+                    "NO_COMMON_ANCESTOR"
                   ]
                 },
                 "reason": {

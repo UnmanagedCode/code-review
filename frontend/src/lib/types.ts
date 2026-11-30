@@ -74,7 +74,9 @@ export interface FileSig { path: string; sig: string | null }
 /** Why a range review could not follow a history rewrite (docs/protocol.md → followBlocked codes). */
 export type FollowBlockedCode = 'BASE_BRANCH_GONE' | 'OLD_HEAD_GONE' | 'BASE_NOT_FORK_POINT' | 'BASE_COMMIT_REWRITTEN' | 'REF_UNKNOWN' | 'NO_COMMON_ANCESTOR' | 'DIFF_TOO_LARGE';
 export interface BaseRemap { from: string; to: string }
-export interface NotFollowed { code: FollowBlockedCode; reason: string }
+/** Why a refresh kept a commit base over a rewrite: every follow-blocked code but `DIFF_TOO_LARGE`, which only blocks a follow. */
+export type NotFollowedCode = Exclude<FollowBlockedCode, 'DIFF_TOO_LARGE'>;
+export interface NotFollowed { code: NotFollowedCode; reason: string }
 /** What a move to a new round did to verdicts, threads and groups. */
 export interface MoveCounts {
   hunks: { kept: number; reset: number; new: number };
@@ -130,7 +132,7 @@ export interface ReviewSummary {
   /** The current round's groups; null on uncommitted reviews. `ungrouped` is null while the snapshot is unreadable. */
   groups: { total: number; accepted: number; rejected: number; pending: number; ungrouped: number | null; guideMe: boolean } | null;
   /** History was rewritten under the current round and the review cannot follow it on this HEAD. */
-  followBlocked: (NotFollowed & { headSha: string }) | null;
+  followBlocked: { code: FollowBlockedCode; reason: string; headSha: string } | null;
   /** The current round's `sync` with its counts, when the round came from following a history rewrite. */
   synced: ({ round: number; auto: boolean; baseRemapped: BaseRemap | null; notFollowed: NotFollowed | null } & MoveCounts) | null;
   snapshotError?: 'CHECKOUT_GONE' | 'SNAPSHOT_GONE' | 'DIFF_TOO_LARGE' | 'SYSTEM_UNREACHABLE' | 'GIT_TIMEOUT' | 'GIT_UNAVAILABLE' | 'TEMP_UNUSABLE';

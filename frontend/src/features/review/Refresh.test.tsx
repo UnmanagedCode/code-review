@@ -129,3 +129,16 @@ test('no blocked banner where there is no refresh', () => {
   renderInReview(<RefreshControls />, { review: review({ followBlocked }), round: 1, readOnly: true });
   expect(screen.queryByRole('alert', { name: 'Sync not followed' })).toBeNull();
 });
+
+// Invariant: a follow blocked because the rewritten history is too large offers no Refresh (it would refuse the same way) and
+// promises no kept base: it says the history is too large and that the review retries when the branch moves.
+test('a too-large blocked follow says it retries when the branch moves, with no Refresh and no kept-base promise', () => {
+  const rv = review({ headMoved: true, target: { base: 'main' }, followBlocked: { code: 'DIFF_TOO_LARGE', reason: 'the rewritten history is too large to read: output exceeds the size limit', headSha: 'e'.repeat(40) } });
+  renderInReview(<RefreshControls />, { review: rv });
+  const banner = screen.getByRole('alert', { name: 'Sync not followed' });
+  expect(banner.dataset.variant).toBe('warning');
+  expect(banner.textContent).toContain('The rewritten history is too large to read. The review tries again when the branch moves.');
+  expect(banner.textContent).not.toContain('Refresh keeps base');
+  expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+  expect(screen.queryByText(/HEAD moved/)).toBeNull();
+});

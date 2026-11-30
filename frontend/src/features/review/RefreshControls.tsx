@@ -62,8 +62,13 @@ export function RefreshControls() {
           <TriangleAlertIcon />
           <AlertTitle className="line-clamp-none">History was rewritten (sync/rebase), but this review can’t follow it</AlertTitle>
           <AlertDescription>
-            <span>{sentence(blocked.reason)}. Refresh keeps base {short(baseOf(review))}, so the range will include upstream changes.</span>
-            {button}
+            {blocked.code === 'DIFF_TOO_LARGE'
+              // A Refresh would plan and diff the same history and refuse the same way: no button, nothing to promise.
+              ? <span>The rewritten history is too large to read. The review tries again when the branch moves.</span>
+              : <>
+                <span>{sentence(blocked.reason)}. Refresh keeps base {short(baseOf(review))}, so the range will include upstream changes.</span>
+                {button}
+              </>}
           </AlertDescription>
         </Alert>
       )}

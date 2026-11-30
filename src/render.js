@@ -61,7 +61,9 @@ export function syncLines(s) {
     out.push([`history rewritten (sync): ${how}, moved to round ${s.synced.round}; ${moveCounts(s.synced)}`, baseOutcome(s.synced.baseRemapped, s.synced.notFollowed)].filter(Boolean).join(' · '));
   }
   if (s.followBlocked) {
-    out.push(`history rewritten, review cannot follow (${clean(s.followBlocked.code)}): ${clean(s.followBlocked.reason)}; refresh_review keeps base ${short(s.target.base)}`);
+    // A too-large history refuses a refresh the same way, so only the other codes point at refresh_review.
+    const next = s.followBlocked.code === 'DIFF_TOO_LARGE' ? 'it retries when the branch moves' : `refresh_review keeps base ${short(s.target.base)}`;
+    out.push(`history rewritten, review cannot follow (${clean(s.followBlocked.code)}): ${clean(s.followBlocked.reason)}; ${next}`);
   }
   return out;
 }

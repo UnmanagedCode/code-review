@@ -11,7 +11,7 @@ import * as threads from '../src/threads.js';
 import { handle, refusalBody, _toolNames, _handlers } from '../src/mcp.js';
 import { migrateStore } from '../src/migrate.js';
 import { views } from '../src/mcpViews.js';
-import { MAX_EXCERPT_LINES } from '../src/render.js';
+import { MAX_EXCERPT_LINES, syncLines } from '../src/render.js';
 import { HTTP_STATUS } from '../src/refusals.js';
 import { MAX_FILE_BYTES } from '../src/git.js';
 import { lines } from './_git.js';
@@ -548,4 +548,11 @@ test('refresh_review over a rebase with a branch base: text adds the history-rew
   assert.match(t, /^round 2: .*\nhistory rewritten \(sync\) under the previous round$/);
   const after = await json('get_review', { review: review.id });
   assert.deepEqual([after.review.synced.auto, after.review.synced.baseRemapped], [false, null]);
+});
+
+test('the blocked line points at refresh_review only when a refresh can get past the block', () => {
+  // Invariant: for DIFF_TOO_LARGE (a refresh refuses the same way) the text says the review retries when the branch moves and never suggests refresh_review; every other code names the base a refresh keeps.
+  const at = (code) => syncLines({ synced: null, target: { base: 'a'.repeat(40) }, followBlocked: { code, reason: 'why', headSha: 'e'.repeat(40) } })[0];
+  assert.equal(at('DIFF_TOO_LARGE'), 'history rewritten, review cannot follow (DIFF_TOO_LARGE): why; it retries when the branch moves');
+  assert.equal(at('BASE_COMMIT_REWRITTEN'), 'history rewritten, review cannot follow (BASE_COMMIT_REWRITTEN): why; refresh_review keeps base aaaaaaa');
 });

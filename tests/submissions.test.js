@@ -375,54 +375,38 @@ test('a group verdict that writes no hunk is still new human activity and is lis
   assert.match(submission.text, /Accepted groups:\n- \[g1\] both \(2 hunks\)/);
 });
 
-const section = (text, heading) => {
-  const i = text.indexOf(heading);
-  if (i < 0) return null;
-  const rest = text.slice(i).split('\n\n')[0];
-  return rest.split('\n').slice(1);
-};
-
-test('undecided hunks are sent marked not reviewed yet, by path, header and hunk id', async () => {
-  // Invariant: every pending hunk reaches the agent labelled as unreviewed; the word pending is gone from the prompt.
+test('undecided hunks are counted and warned about, never listed', async () => {
+  // Invariant: the agent learns how many hunks have no verdict and must not take them as accepted; no hunk is listed and the word pending is gone from the prompt.
   const { review, h1, h2 } = await twoHunks();
-  const { submission } = ok(await submissions.composeSubmission(review.id));
-  assert.match(submission.text, /Verdicts: 0 accepted, 0 rejected, 2 not reviewed yet\./);
-  const lines = section(submission.text, 'Not reviewed yet (no verdict from the human; do not treat these as accepted):');
-  assert.deepEqual(lines, [h1, h2].map((h) => `- a.js ${h.header} (h:${h.id})`));
-  assert.ok(!/pending/.test(submission.text));
+  const { text } = ok(await submissions.composeSubmission(review.id)).submission;
+  assert.match(text, /Verdicts: 0 accepted, 0 rejected, 2 not reviewed yet\.\nNot reviewed yet means no verdict from the human: do not treat those hunks as accepted/);
+  assert.match(text, /get_review/);
+  assert.match(text, /get_hunk/);
+  for (const h of [h1, h2]) assert.ok(!text.includes(`h:${h.id}`));
+  assert.ok(!/pending/.test(text));
 });
 
-test('a decided hunk never appears under Not reviewed yet; with every hunk decided the section is absent', async () => {
-  // Invariant: the section lists exactly the undecided set.
+test('the warning tracks the undecided count and is absent once every hunk is decided', async () => {
+  // Invariant: the warning appears exactly while some hunk has no verdict.
   const { review, h1, h2 } = await twoHunks();
   ok(await reviews.setVerdict(review.id, h1.id, 'accepted'));
   let text = ok(await submissions.composeSubmission(review.id)).submission.text;
-  assert.deepEqual(section(text, 'Not reviewed yet'), [`- a.js ${h2.header} (h:${h2.id})`]);
+  assert.match(text, /1 not reviewed yet\./);
+  assert.ok(text.includes('do not treat those hunks as accepted'));
   ok(await reviews.setVerdict(review.id, h2.id, 'rejected'));
   text = ok(await submissions.composeSubmission(review.id)).submission.text;
-  assert.ok(!text.includes('Not reviewed yet ('));
+  assert.match(text, /Verdicts: 1 accepted, 1 rejected, 0 not reviewed yet\./);
+  assert.ok(!text.includes('Not reviewed yet means'));
 });
 
-test('the not-reviewed list stops at MAX_LISTED_HUNKS with an "… and N more" line', async () => {
-  // Invariant: prompt size stays bounded on big reviews.
-  const { renderPrompt, MAX_LISTED_HUNKS } = await import('../src/prompt.js');
-  const undecided = Array.from({ length: MAX_LISTED_HUNKS + 12 }, (_, i) => ({ path: 'f.js', header: '@@', id: `x${i}` }));
-  const text = renderPrompt({
-    id: 'r', round: 1, project: 'app', worktree: null, label: 'l', role: 'author', uncommitted: false, author: null,
-    tally: { accepted: 0, rejected: 0, pending: undecided.length }, groups: { accepted: [], rejected: [] }, rejected: [], undecided, note: null, threads: [], files: null,
-  });
-  const lines = section(text, 'Not reviewed yet (');
-  assert.equal(lines.length, MAX_LISTED_HUNKS + 1);
-  assert.equal(lines.at(-1), '- … and 12 more');
-});
-
-test("an uncommitted review's prompt has no Not reviewed yet section", async () => {
-  // Invariant: there are no verdicts to report.
+test("an uncommitted review's prompt has no verdict tally or not-reviewed warning", async () => {
+  // Invariant: there are no verdicts to report, so neither the tally nor the warning appears.
   const wt = w.addWorktree();
   wt.write('a.js', editLines({ 2: 'X' }));
   const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', kind: 'uncommitted', recipient: 's-author' }, HUMAN));
   const text = ok(await submissions.composeSubmission(review.id)).submission.text;
   assert.ok(!text.includes('Not reviewed yet'));
+  assert.ok(!text.includes('Verdicts:'));
 });
 
 test('an overall note is stored as an open human comment thread on the review and carried in full under Reviewer note [tN], not under Threads with new activity', async () => {
@@ -623,16 +607,17 @@ test('a deletion-only hunk is listed as undecided on the old side', async () => 
   assert.deepEqual(recap.undecided, [{ id: hunk.id, path: 'b.js', side: 'old', line: hunk.oldStart }]);
 });
 
-test('with 25 undecided hunks the prompt lists 20 and then "… and 5 more"', async () => {
-  // Invariant: the not-reviewed list is capped at 20 lines.
+test('with 25 undecided hunks the prompt carries the count and one warning line, not a list', async () => {
+  // Invariant: prompt size does not grow with the number of undecided hunks.
   const wt = w.addWorktree();
   wt.commit(Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`f${String(i).padStart(2, '0')}.js`, 'x\n'])));
   const { review } = ok(await reviews.openReview({ project: 'app', worktree: 'feature', recipient: 's-author' }, HUMAN));
   const text = ok(await submissions.composeSubmission(review.id)).submission.text;
-  const lines = section(text, 'Not reviewed yet (');
-  assert.equal(lines.length, 21);
-  assert.equal(lines.filter((l) => l.startsWith('- f')).length, 20);
-  assert.equal(lines.at(-1), '- … and 5 more');
+  const lines = text.split('\n');
+  assert.match(text, /25 not reviewed yet\./);
+  assert.equal(lines.filter((l) => l.includes('do not treat those hunks as accepted')).length, 1);
+  assert.equal(lines.filter((l) => l.startsWith('- f')).length, 0);
+  assert.ok(!text.includes('… and'));
 });
 
 test('preview of an uncommitted review has hunks null, a files count and no undecided list', async () => {

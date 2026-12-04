@@ -147,7 +147,8 @@ try {
     const composed = page.getByLabel('Prompt');
     await composed.waitFor();
     const promptText = await composed.inputValue();
-    assert.match(promptText, /Not reviewed yet/);
+    assert.match(promptText, /not reviewed yet\.\nNot reviewed yet means no verdict from the human/);
+    assert.doesNotMatch(promptText, /Not reviewed yet \(/);
     assert.doesNotMatch(promptText, /Reviewer note/);
     await shot('3-copy-dialog');
     await page.getByRole('button', { name: 'Mark as sent' }).click();
@@ -163,7 +164,7 @@ try {
     await page.getByRole('button', { name: 'Compose prompt' }).click();
     const withNote = await page.getByLabel('Prompt').inputValue();
     assert.match(withNote, /Reviewer note \[t\d+\]/);
-    assert.match(withNote, /Not reviewed yet/);
+    assert.match(withNote, /not reviewed yet\.\nNot reviewed yet means no verdict from the human/);
     await page.getByRole('button', { name: 'Mark as sent' }).click();
     await page.getByText(/Round 1 · submitted/).waitFor();
     await page.getByRole('tablist', { name: 'Review pane' }).getByRole('tab', { name: /^Threads/ }).click();

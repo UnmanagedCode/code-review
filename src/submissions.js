@@ -96,7 +96,7 @@ async function draftRound(review, env, since) {
     role: recipientRole(review), uncommitted, author: review.author ?? null,
   };
   if (uncommitted) {
-    return { ...base, tally: { pending: 0, accepted: 0, rejected: 0 }, groups: { accepted: [], rejected: [] }, rejected: [], undecided: [], files: files?.map((f) => f.path) ?? null, pendingHunks: [] };
+    return { ...base, tally: { pending: 0, accepted: 0, rejected: 0 }, groups: { accepted: [], rejected: [] }, rejected: [], files: files?.map((f) => f.path) ?? null, pendingHunks: [] };
   }
   const tally = { pending: 0, accepted: 0, rejected: 0 };
   const pendingHunks = [];
@@ -107,11 +107,10 @@ async function draftRound(review, env, since) {
       if (v !== 'pending') continue;
       const text = h.kind === 'text';
       const side = !text ? null : h.newLines > 0 ? 'new' : 'old';
-      pendingHunks.push({ id: h.id, path: f.path, header: text ? h.header : '(file-level change)', side, line: !text ? null : side === 'new' ? h.newStart : h.oldStart });
+      pendingHunks.push({ id: h.id, path: f.path, side, line: !text ? null : side === 'new' ? h.newStart : h.oldStart });
     }
   }
-  const undecided = pendingHunks.map(({ id, path, header }) => ({ id, path, header }));
-  return { ...base, tally, ...(await verdictsSince(review, env, since)), undecided, files: null, pendingHunks, snapshotRead: files !== null };
+  return { ...base, tally, ...(await verdictsSince(review, env, since)), files: null, pendingHunks, snapshotRead: files !== null };
 }
 
 

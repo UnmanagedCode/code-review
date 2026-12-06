@@ -9,7 +9,9 @@
   },
   "frontend": {
     "path": "/",
-    "navLabel": "Code Review"
+    "navLabel": "Review",
+    "category": "Review & knowledge",
+    "icon": "file-diff"
   },
   "menuItems": [
     { "label": "Show reviews", "scope": "project", "path": "/" },

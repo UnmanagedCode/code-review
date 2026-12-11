@@ -44,7 +44,7 @@ export function triage(review, item, now) {
 
 const urgency = (row) => (row.bucket === 'needs-you' ? REASONS.indexOf(row.reasons[0]) : 0);
 
-/** Inbox order: bucket, then (Needs you) most urgent reason, then latest activity, then id, each descending after the first two. */
+/** Inbox order: bucket, then (Needs you) most urgent reason, then latest activity, then id, each descending after the first two. The UI keeps this order within a viewer-local day (`groupInbox` in `frontend/src/lib/inbox.ts`). */
 export const compareRows = (a, b) => BUCKETS.indexOf(a.bucket) - BUCKETS.indexOf(b.bucket)
   || urgency(a) - urgency(b)
   || b.lastActivityAt.localeCompare(a.lastActivityAt)

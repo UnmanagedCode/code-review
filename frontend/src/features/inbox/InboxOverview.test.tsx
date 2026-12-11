@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { parseRoute } from '@/lib/route';
 import { installFakeEventSource } from '@/test/fakeEventSource';
 import { inboxItem } from '@/test/fixtures';
@@ -12,7 +12,7 @@ const states = { awaitingHuman: 0, verifyResolution: 0, unsent: 0, awaitingAgent
 
 const needs = { bucket: 'needs-you' as const };
 
-// Invariant: the overview counts the reviews and threads that need the human and the reviews waiting on an agent, and starts with the first served Needs-you row.
+// Invariant: the overview counts the reviews and threads that need the human and the reviews waiting on an agent, and starts with the top displayed Needs-you row.
 test('summarises the inbox and starts with the first review that needs you', async () => {
   stubFetch({
     'GET api/inbox': {
@@ -39,4 +39,21 @@ test('says nothing needs you when every review is quiet, waiting or stale', asyn
   expect(await screen.findByText('Nothing needs you right now')).toBeTruthy();
   expect(screen.getByText('1 review waiting on an agent')).toBeTruthy();
   expect(screen.queryByRole('link', { name: /Start with/ })).toBeNull();
+});
+
+// Invariant: Start with opens the top Needs-you row as the list shows it (newest local day first), not the first served.
+test('starts with the top displayed row when an older row is served first', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 11, 12));
+  stubFetch({
+    'GET api/inbox': {
+      reviews: [
+        inboxItem({ ...none, ...needs, id: 'r-1', title: 'Older', threadStates: { ...states, awaitingHuman: 1 }, lastActivityAt: new Date(2026, 11, 10, 9).toISOString() }),
+        inboxItem({ ...none, ...needs, id: 'r-2', title: 'Newer', hunks: { pending: 1, accepted: 0, rejected: 0 }, lastActivityAt: new Date(2026, 11, 11, 8).toISOString() }),
+      ],
+    },
+  });
+  render(<InboxOverview />);
+  const start = await screen.findByRole('link', { name: 'Start with “Newer”' });
+  expect(parseRoute(start.getAttribute('href')!)).toMatchObject({ review: 'r-2' });
 });

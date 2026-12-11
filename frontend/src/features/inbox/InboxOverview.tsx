@@ -1,7 +1,7 @@
 import { RouteLink } from '@/components/RouteLink';
 import { Button } from '@/components/ui/button';
 import { Empty } from '@/features/common/States';
-import { needsYouOf } from '@/lib/inbox';
+import { groupInbox, needsYouOf } from '@/lib/inbox';
 import { REVIEW_SCOPED } from '@/lib/route';
 import { useInbox } from '@/state/inbox';
 
@@ -13,7 +13,7 @@ export function InboxOverview() {
   if (!data) return <Empty title="Select a review" />;
   const needing = data.reviews.filter((r) => r.bucket === 'needs-you');
   const waiting = data.reviews.filter((r) => r.bucket === 'waiting').length;
-  const first = needing[0]; // the server orders Needs you by urgency
+  const first = groupInbox(data.reviews, Date.now()).find((s) => s.bucket === 'needs-you')?.items[0]; // the top row as the list shows it
   if (needing.length === 0) return <Empty title="Nothing needs you right now">{waiting > 0 ? `${plural(waiting, 'review')} waiting on an agent` : 'Select a review from the inbox.'}</Empty>;
   const threads = needing.reduce((n, r) => n + needsYouOf(r), 0);
   const withThreads = needing.filter((r) => needsYouOf(r) > 0).length;

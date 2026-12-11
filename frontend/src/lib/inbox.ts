@@ -12,7 +12,10 @@ export const DAY_GROUPS = ['today', 'yesterday', 'week', 'month', 'older'] as co
 export type DayGroup = (typeof DAY_GROUPS)[number];
 export const DAY_LABEL: Record<DayGroup, string> = { today: 'Today', yesterday: 'Yesterday', week: 'Earlier this week', month: 'Earlier this month', older: 'Older' };
 
-/** The week starts on Monday (ISO 8601), fixed rather than taken from the locale so the groups are the same everywhere. Epoch day 0 was a Thursday. */
+/**
+ * The week starts on Monday (ISO 8601), fixed rather than taken from the locale so the groups are the same everywhere. Epoch day 0 was a Thursday.
+ * Documentation only: nothing reads this constant. Changing the week start means changing `DAYS_SINCE_WEEK_START_AT_EPOCH`; tests pin Monday.
+ */
 export const WEEK_START = 'Monday';
 const DAYS_SINCE_WEEK_START_AT_EPOCH = 3;
 

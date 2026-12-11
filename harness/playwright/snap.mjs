@@ -25,7 +25,7 @@ await world.call('POST', `reviews/${range}/threads`, { anchor: { kind: 'review' 
 // Every thread state on the range review (needs you, will be sent, waiting on agent, verify), for the overview and strip shots.
 const { ping } = await overviewStates(world);
 await world.idle(); // a 30-day-old review: the inbox lists it under Stale
-await world.aged('Last week idea', 3, 'br-feature'); // a not-opened commit review 3 days old: Needs you, under an earlier date divider than the today rows
+await world.aged('Last week idea', 3, 'br-feature'); // a commit review 3 days old: it lands in Needs you for its undecided hunk (a REST-created review counts as seen), under an earlier date divider than the today rows; the 'at least two dividers' check below depends on that commit still having a pending hunk
 // Two branches rewritten under their range reviews; the reads follow one (synced notice) and block the other (banner).
 const rewritten = await world.rewrites();
 for (const id of Object.values(rewritten)) await world.call('GET', `reviews/${id}`);

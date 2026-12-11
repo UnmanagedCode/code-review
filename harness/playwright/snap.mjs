@@ -25,6 +25,7 @@ await world.call('POST', `reviews/${range}/threads`, { anchor: { kind: 'review' 
 // Every thread state on the range review (needs you, will be sent, waiting on agent, verify), for the overview and strip shots.
 const { ping } = await overviewStates(world);
 await world.idle(); // a 30-day-old review: the inbox lists it under Stale
+await world.aged('Last week idea', 3, 'br-feature'); // a commit review 3 days old: it lands in Needs you for its undecided hunk (a REST-created review counts as seen), under an earlier date divider than the today rows; the 'at least two dividers' check below depends on that commit still having a pending hunk
 // Two branches rewritten under their range reviews; the reads follow one (synced notice) and block the other (banner).
 const rewritten = await world.rewrites();
 for (const id of Object.values(rewritten)) await world.call('GET', `reviews/${id}`);
@@ -61,6 +62,9 @@ try {
         await shot('review-list');
 
         await open(q({ view: 'inbox' }), page.getByRole('region', { name: 'Inbox' }).getByText('Feature work'));
+        const needsRegion = page.getByRole('region', { name: 'Inbox' }).getByRole('region', { name: /^Needs you/ });
+        await needsRegion.getByRole('heading', { level: 3, name: 'Today' }).waitFor(); // date dividers in Needs you
+        if (await needsRegion.getByRole('heading', { level: 3 }).count() < 2) throw new Error('Needs you shows fewer than two date dividers');
         await shot('inbox'); // every open review, in triage sections: both turn states, the main checkout's row among the worktree's
         if (vp === 'desktop') {
           await page.getByText(/reviews? needs? you$/).waitFor();
@@ -71,6 +75,7 @@ try {
         const staleRows = page.getByRole('region', { name: 'Inbox' }).getByRole('region', { name: /^Stale/ });
         await staleRows.getByRole('button', { name: /^Stale/ }).click();
         await staleRows.getByText('Old idea').scrollIntoViewIfNeeded();
+        if (await staleRows.getByRole('heading', { level: 3 }).count()) throw new Error('Stale shows date dividers');
         await shot('inbox-stale'); // the Stale section opened: its rows say why (idle 30 d)
 
         await open(q({ view: 'new' }), page.getByRole('dialog'));

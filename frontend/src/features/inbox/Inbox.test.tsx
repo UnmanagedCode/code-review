@@ -224,3 +224,49 @@ test('empty and error states', async () => {
   expect(await screen.findByText('No open reviews')).toBeTruthy();
   expect(net2.count('GET api/inbox')).toBe(2);
 });
+
+const local = (d: number, h: number) => new Date(2026, 11, d, h).toISOString();
+
+// Invariant: the dividers are headings that name their lists, and rows appear under their group.
+test('Needs you is split into Today, Yesterday and Earlier this week dividers', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 11, 12));
+  stubFetch({
+    'GET api/inbox': {
+      reviews: [
+        inboxItem({ ...quiet, ...needsYou, id: 'r-y', title: 'Yesterday row', lastActivityAt: local(10, 9) }),
+        inboxItem({ ...quiet, ...needsYou, id: 'r-t', title: 'Today row', lastActivityAt: local(11, 9) }),
+        inboxItem({ ...quiet, ...needsYou, id: 'r-w', title: 'Week row', lastActivityAt: local(8, 9) }),
+      ],
+    },
+  });
+  render(<Inbox />);
+  await screen.findByText('Today row');
+  const region = within(screen.getByRole('region', { name: /Needs you/ }));
+  expect(region.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Today', 'Yesterday', 'Earlier this week']);
+  expect(within(region.getByRole('list', { name: 'Today' })).getAllByRole('listitem').map((l) => l.textContent)).toEqual([expect.stringContaining('Today row')]);
+  expect(within(region.getByRole('list', { name: 'Yesterday' })).getAllByRole('listitem')).toHaveLength(1);
+  expect(within(region.getByRole('list', { name: 'Earlier this week' })).getByText('Week row')).toBeTruthy();
+  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Needs you3']);
+});
+
+// Invariant: a section whose rows share one group has no divider, and an opened Stale section spanning several days has none either.
+test('no dividers in a single-group section or in Stale', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 11, 12));
+  stubFetch({
+    'GET api/inbox': {
+      reviews: [
+        inboxItem({ ...quiet, ...needsYou, id: 'r-1', title: 'One', lastActivityAt: local(11, 8) }),
+        inboxItem({ ...quiet, ...needsYou, id: 'r-2', title: 'Two', lastActivityAt: local(11, 9) }),
+        inboxItem({ ...quiet, id: 'r-s1', title: 'Stale new', bucket: 'stale', staleReasons: ['idle'], lastActivityAt: local(11, 9) }),
+        inboxItem({ ...quiet, id: 'r-s2', title: 'Stale old', bucket: 'stale', staleReasons: ['idle'], lastActivityAt: local(1, 9) }),
+      ],
+    },
+  });
+  render(<Inbox />);
+  await screen.findByText('One');
+  await expandStale();
+  expect(screen.getByText('Stale old')).toBeTruthy();
+  expect(screen.queryAllByRole('heading', { level: 3 })).toHaveLength(0);
+});

@@ -171,18 +171,20 @@ export async function seed() {
         return { id: r.id, destroy: () => wt.destroy() };
       },
       /**
-       * Opens a commit review of the main checkout titled "Old idea" and ages its `lastActivityAt` to 30 days ago in the stored
-       * file (the store reads files on every request), so the inbox lists it as stale (on demand, so earlier steps never list it).
-       * Resolves the review id.
+       * Opens a commit review of the main checkout's `sha` (a commit review of one commit is reused, so callers pick distinct
+       * ones) titled `title` and ages its `lastActivityAt` to `days` days ago in the stored file (the store reads files on every
+       * request), so the inbox sorts it by that day (on demand, so earlier steps never list it). Resolves the review id.
        */
-      async idle() {
-        const { review: r } = await call('POST', 'reviews', { project: 'app', kind: 'commit', title: 'Old idea' });
+      async aged(title, days, sha = 'HEAD') {
+        const { review: r } = await call('POST', 'reviews', { project: 'app', kind: 'commit', title, sha });
         const file = path.join(w.store.dir, 'reviews', `${r.id}.json`);
         const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
-        stored.lastActivityAt = new Date(Date.now() - 30 * 24 * 3_600_000).toISOString();
+        stored.lastActivityAt = new Date(Date.now() - days * 24 * 3_600_000).toISOString();
         fs.writeFileSync(file, JSON.stringify(stored));
         return r.id;
       },
+      /** A 30-day-old commit review of HEAD titled "Old idea": the inbox lists it as stale. Resolves the review id. */
+      idle() { return this.aged('Old idea', 30); },
       /**
        * Adds a worktree `big` with a review of `big.js`, a 11200-line file with one line changed at 1005 and one at 11005, so the
        * hunks show 4- and 5-digit line numbers (on demand, so earlier steps never list it). Resolves the review id.

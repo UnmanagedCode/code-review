@@ -41,10 +41,13 @@ export function fenceFor(text: string): string {
   return '`'.repeat(Math.max(3, longest + 1));
 }
 
-/** `text` cut to `max` characters at a line boundary (a single overlong first line is cut inside it); `kept` and `total` count lines. */
-export function truncateLines(text: string, max: number): { text: string; kept: number; total: number } {
+/**
+ * `text` cut to `max` characters at a line boundary (a single overlong first line is cut inside it, `cutLine`); `kept` and
+ * `total` count lines. `cut` is true whenever anything was dropped, including the tail of one line.
+ */
+export function truncateLines(text: string, max: number): { text: string; kept: number; total: number; cut: boolean; cutLine: boolean } {
   const lines = text.split('\n');
-  if (text.length <= max) return { text, kept: lines.length, total: lines.length };
+  if (text.length <= max) return { text, kept: lines.length, total: lines.length, cut: false, cutLine: false };
   const kept: string[] = [];
   let length = 0;
   for (const line of lines) {
@@ -53,8 +56,9 @@ export function truncateLines(text: string, max: number): { text: string; kept: 
     kept.push(line);
     length += add;
   }
-  if (kept.length === 0) kept.push(lines[0].slice(0, max));
-  return { text: kept.join('\n'), kept: kept.length, total: lines.length };
+  const cutLine = kept.length === 0;
+  if (cutLine) kept.push(lines[0].slice(0, max));
+  return { text: kept.join('\n'), kept: kept.length, total: lines.length, cut: true, cutLine };
 }
 
 /**
@@ -127,12 +131,12 @@ export function buildChip(place: ChipPlace, src: ChipSource, lang: string): { ti
     info = lang;
     const t = truncateLines(src.text, MAX_CHIP_CODE_CHARS);
     code = t.text;
-    if (t.kept < t.total) marker = `[selection truncated: showing lines ${src.start}–${src.start + t.kept - 1} of ${src.start}–${src.end}]`;
+    if (t.cut) marker = t.cutLine ? `[selection truncated: line ${src.start} cut to its first ${MAX_CHIP_CODE_CHARS} characters; lines ${src.start}–${src.end} selected]` : `[selection truncated: showing lines ${src.start}–${src.start + t.kept - 1} of ${src.start}–${src.end}]`;
   } else {
     info = 'diff';
     const t = truncateLines(hunkCode(src.hunk), MAX_CHIP_CODE_CHARS);
     code = `${src.hunk.header}${t.text ? `\n${t.text}` : ''}`;
-    if (t.kept < t.total) marker = `[hunk truncated: showing ${t.kept} of ${t.total} lines; call get_hunk for the rest]`;
+    if (t.cut) marker = t.cutLine ? `[hunk truncated: first line cut to its first ${MAX_CHIP_CODE_CHARS} characters; ${t.total} lines in all; call get_hunk for the rest]` : `[hunk truncated: showing ${t.kept} of ${t.total} lines; call get_hunk for the rest]`;
   }
   const fence = fenceFor(code);
   return {

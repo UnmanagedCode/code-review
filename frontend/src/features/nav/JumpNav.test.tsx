@@ -197,7 +197,7 @@ test('s opens the recap and sends nothing; a closed review ignores it', async ()
   // The checkout lookup is the chip's (a bridge with setChip is installed); it is not a submission write.
   expect(net.calls.map((c) => c.url.pathname).filter((p) => p !== '/api/checkout')).toEqual(['/api/reviews/r-1/submissions/preview']);
   view.unmount();
-  stubFetch({});
+  stubFetch({ 'GET api/checkout': { checkout: { path: '/work/app' } } });
   renderDiff(<><FileDiff /><SubmitControls onNoRecipient={() => {}} /></>, diffFile({ path: 'a.ts' }), { files, review: review({ status: 'closed' }) });
   await userEvent.setup().keyboard('s');
   expect(screen.queryByRole('dialog')).toBeNull();

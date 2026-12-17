@@ -98,6 +98,19 @@ test('truncation marks what was kept', () => {
   expect(buildChip(place(), { kind: 'hunk', file, hunk: big }, '').data).toMatch(/\[hunk truncated: showing \d+ of 5000 lines; call get_hunk for the rest\]$/);
 });
 
+// Invariant: a cut is never silent: even one line longer than the budget (the whole selection, or a hunk's only line) carries a marker saying it was cut.
+test('a single overlong line is cut with a marker', () => {
+  const long = 'x'.repeat(30_000);
+  const c = lineChip({ start: 7, end: 7, text: long });
+  expect(c.data.split('\n')[3]).toHaveLength(MAX_CHIP_CODE_CHARS);
+  expect(c.data.split('\n').at(-1)).toMatch(/^\[selection truncated: line 7 cut/);
+  const multi = lineChip({ start: 1, end: 3, text: `${long}\nb\nc` });
+  expect(multi.data.split('\n').at(-1)).toMatch(/^\[selection truncated: line 1 cut/);
+  const h = hunk({ newStart: 1, newLines: 1, lines: [{ t: 'add', old: null, new: 1, text: long }] });
+  const hc = buildChip(place(), { kind: 'hunk', file, hunk: h }, '');
+  expect(hc.data.split('\n').at(-1)).toMatch(/^\[hunk truncated: first line cut.*get_hunk/);
+});
+
 // Invariant: cc refuses a title over its limit, so a long file name is shortened with the line suffix kept.
 test('title is at most the cc limit for a 300-character name', () => {
   const t = chipTitle(`dir/${'n'.repeat(300)}.ts`, { start: 3, end: 9 });

@@ -1978,6 +1978,15 @@ try {
         await toolbar.waitFor();
         assert.deepEqual((await toolbar.getByRole('button').allTextContents()), ['Comment', 'Add to prompt', 'Clear']);
         assert.ok(await noOverflow(toolbar), 'the toolbar does not overflow');
+        // One row at 1280; wrapped on the phone, every button still inside the card.
+        const tops = await toolbar.getByRole('button').evaluateAll((bs) => {
+          const card = bs[0].closest('[role=toolbar]').getBoundingClientRect();
+          return { tops: bs.map((b) => Math.round(b.getBoundingClientRect().top)), inside: bs.every((b) => { const r = b.getBoundingClientRect(); return r.left >= card.left - 1 && r.right <= card.right + 1 && r.bottom <= card.bottom + 1; }) };
+        });
+        assert.ok(tops.inside, 'the toolbar buttons stay inside the card');
+        if (name === 'desktop') assert.equal(new Set(tops.tops).size, 1, `one row at 1280: ${tops.tops}`);
+        else assert.ok(new Set(tops.tops).size > 1, `wrapped at 390: ${tops.tops}`);
+        await toolbar.scrollIntoViewIfNeeded();
         assert.ok(await noOverflow(page.getByRole('grid')), 'the grid does not overflow');
         await shot(`26-add-to-prompt-toolbar-${name}-${scheme}`);
         if (first) {
@@ -2003,6 +2012,7 @@ try {
         const add = form.getByRole('button', { name: 'Add to prompt' });
         await add.waitFor();
         assert.ok(await noOverflow(form), 'the composer does not overflow');
+        await form.getByRole('button', { name: 'Post' }).scrollIntoViewIfNeeded();
         await shot(`26-add-to-prompt-composer-${name}-${scheme}`);
         await form.getByRole('button', { name: 'Cancel' }).click();
 

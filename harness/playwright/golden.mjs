@@ -46,6 +46,8 @@ const STUB_BRIDGE = () => {
     onSession(fn) { subs.add(fn); if (b.session !== undefined) fn(b.session); return () => subs.delete(fn); },
     async openSession() { return { ok: true }; },
     async sendPrompt(id, text) { b.sent.push([id, text]); return b.results.shift() ?? { ok: true }; },
+    chips: [], chipResults: [],
+    async setChip(id, chip) { b.chips.push([id, chip]); return b.chipResults.shift() ?? { ok: true }; },
   };
   window.ccBridge = b;
   window.__emit = (s) => { b.session = s; subs.forEach((f) => f(s)); };
@@ -137,6 +139,9 @@ try {
     assert.equal(await bars.nth(0).getByText('✗ Rejected').count(), 1, 'the remaining bar shows the rejected chip');
     assert.equal(await page.getByRole('button', { name: 'Accept file' }).isDisabled(), true);
     await shot('2b-accepted-file');
+
+    // Standalone there is no cc to take a chip: Add to prompt is offered nowhere (hunk bar here; the toolbar and composer are unit-tested).
+    assert.equal(await page.getByRole('button', { name: 'Add to prompt' }).count(), 0, 'no Add to prompt without a bridge');
 
     // 3. Submit round without a bridge: the recap (undecided hunks warned, never blocking), Compose prompt, the copy dialog, Mark as sent, header says submitted.
     await page.getByRole('button', { name: 'Submit round' }).click();
@@ -1946,6 +1951,90 @@ try {
     await shot('25-blocked-refreshed');
     assert.deepEqual(errors, []);
   }, { headless: true, viewport: { width: 1280, height: 800 } });
+
+  // 26. Add to prompt, with a stub cc bridge that takes chips: the Selection toolbar, the composer a mouse release opens, and the
+  // hunk bar each send the code to the recipient session; a refusal toasts. Desktop and phone, light and dark.
+  for (const [vp, name] of [[{ width: 1280, height: 800 }, 'desktop'], [{ width: 390, height: 844 }, 'phone']]) {
+    await withPage(async (page) => {
+      const errors = watchErrors(page);
+      const shot = shotter(page);
+      await page.addInitScript(STUB_BRIDGE);
+      await page.goto(q({ review: range, file: 'a.js' }));
+      const collapsed = page.getByRole('button', { name: ACCEPTED_SUMMARY });
+      if (await collapsed.count()) await collapsed.first().click(); // line 10 sits in a hunk earlier steps may have left accepted
+      const cell = (n) => page.locator(`[data-cell="new:${n}"]`);
+      const chips = () => page.evaluate(() => window.ccBridge.chips);
+      const noOverflow = (loc) => loc.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+      const toast = (text) => page.locator('[data-sonner-toast]').filter({ hasText: text });
+      for (const scheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: scheme });
+        const first = scheme === 'light';
+
+        // Keyboard selection → toolbar: Comment, Add to prompt, Clear, wrapping inside the card.
+        await cell(10).scrollIntoViewIfNeeded();
+        await cell(10).focus();
+        await page.keyboard.press('Shift+ArrowDown');
+        const toolbar = page.getByRole('toolbar', { name: 'Selection' });
+        await toolbar.waitFor();
+        assert.deepEqual((await toolbar.getByRole('button').allTextContents()), ['Comment', 'Add to prompt', 'Clear']);
+        assert.ok(await noOverflow(toolbar), 'the toolbar does not overflow');
+        // One row at 1280; wrapped on the phone, every button still inside the card.
+        const tops = await toolbar.getByRole('button').evaluateAll((bs) => {
+          const card = bs[0].closest('[role=toolbar]').getBoundingClientRect();
+          return { tops: bs.map((b) => Math.round(b.getBoundingClientRect().top)), inside: bs.every((b) => { const r = b.getBoundingClientRect(); return r.left >= card.left - 1 && r.right <= card.right + 1 && r.bottom <= card.bottom + 1; }) };
+        });
+        assert.ok(tops.inside, 'the toolbar buttons stay inside the card');
+        if (name === 'desktop') assert.equal(new Set(tops.tops).size, 1, `one row at 1280: ${tops.tops}`);
+        else assert.ok(new Set(tops.tops).size > 1, `wrapped at 390: ${tops.tops}`);
+        await toolbar.scrollIntoViewIfNeeded();
+        assert.ok(await noOverflow(page.getByRole('grid')), 'the grid does not overflow');
+        await shot(`26-add-to-prompt-toolbar-${name}-${scheme}`);
+        if (first) {
+          await toolbar.getByRole('button', { name: 'Add to prompt' }).click();
+          await toast('Added to').waitFor();
+          const sent = await chips();
+          assert.equal(sent.length, 1);
+          assert.equal(sent[0][0], (await world.call('GET', `reviews/${range}`)).review.recipient, 'sent to the review\'s recipient');
+          assert.match(sent[0][1].title, /:\d+(-\d+)?$/);
+          const code = await cell(10).evaluate((c) => [...c.closest('[role=row]').querySelectorAll('[role=gridcell]')].map((g) => g.textContent.trim()).sort((a, b) => b.length - a.length)[0]);
+          assert.ok(code && sent[0][1].data.includes(code), 'the data holds the selected code');
+        }
+        await toolbar.getByRole('button', { name: 'Clear' }).click();
+
+        // Mouse drag → the composer, whose action row offers Add to prompt.
+        const [from, to] = [await cell(10).boundingBox(), await cell(11).boundingBox()];
+        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 6 });
+        await page.mouse.up();
+        const form = page.getByRole('form', { name: 'Comment on L10–L11 (new)' });
+        await form.waitFor();
+        const add = form.getByRole('button', { name: 'Add to prompt' });
+        await add.waitFor();
+        assert.ok(await noOverflow(form), 'the composer does not overflow');
+        await form.getByRole('button', { name: 'Post' }).scrollIntoViewIfNeeded();
+        await shot(`26-add-to-prompt-composer-${name}-${scheme}`);
+        await form.getByRole('button', { name: 'Cancel' }).click();
+
+        // The hunk bar.
+        const bar = page.getByRole('button', { name: 'Add to prompt' }).first();
+        await bar.scrollIntoViewIfNeeded();
+        await shot(`26-add-to-prompt-hunkbar-${name}-${scheme}`);
+        if (first) {
+          const before = (await chips()).length;
+          await bar.click();
+          await page.waitForFunction((n) => window.ccBridge.chips.length === n + 1, before);
+          assert.ok((await chips()).at(-1)[1].data.includes('(h:'), 'a hunk chip names the hunk id');
+
+          // A refusal toasts.
+          await page.evaluate(() => window.ccBridge.chipResults.push({ ok: false, code: 'VIEW_ONLY' }));
+          await bar.click();
+          await toast('view-only').waitFor();
+        }
+      }
+      assert.deepEqual(errors, []);
+    }, { headless: true, viewport: vp });
+  }
 
   console.log('golden path ok');
 } finally {

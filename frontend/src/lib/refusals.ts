@@ -73,3 +73,14 @@ const BRIDGE: Record<(typeof BRIDGE_CODES)[number], string> = {
 };
 export const isBridgeCode = (c: string): c is (typeof BRIDGE_CODES)[number] => (BRIDGE_CODES as readonly string[]).includes(c);
 export const bridgeMessage = (code: string): string => (isBridgeCode(code) ? BRIDGE[code] : `cc answered with an unrecognised code (${code})`);
+
+const CHIP: Record<string, string> = {
+  SESSION_NOT_LIVE: "the recipient session isn't running, so it didn't take the code",
+  VIEW_ONLY: 'cc is view-only for this session',
+  REQUEST_FAILED: "cc couldn't reach its server, try again",
+  HOST_ERROR: 'cc failed to add it',
+  INVALID_ARGUMENT: 'cc refused the context as invalid',
+  TIMEOUT: "cc didn't answer in time; check the session's composer before adding again",
+};
+/** Wording for a refused `setChip`, for a toast. */
+export const chipMessage = (code: string | undefined): string => CHIP[code ?? ''] ?? `cc refused the context (${code ?? 'no reason given'})`;

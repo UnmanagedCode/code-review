@@ -15,7 +15,8 @@ const LABEL = /Open the history of .* in code-git/;
 const embed = (codeGit: unknown = { codeGit: { id: 'code-git' } }, extra: Record<string, unknown> = {}) => {
   installBridge();
   installTop({ pathname: '/', search: '' });
-  return stubFetch({ 'GET api/integrations': codeGit, ...extra });
+  // The default bridge carries setChip, so the chip's checkout lookup runs too.
+  return stubFetch({ 'GET api/integrations': codeGit, 'GET api/checkout': { checkout: { path: '/work/app' } }, ...extra });
 };
 const show = (file: Partial<DiffFile> = {}, over: Partial<ReviewCtx> = {}) => {
   history.replaceState(null, '', '?file=src%2Fa.ts');

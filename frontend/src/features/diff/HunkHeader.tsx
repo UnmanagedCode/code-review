@@ -2,6 +2,7 @@ import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { Row } from '@/lib/diffRows';
+import type { DiffFile } from '@/lib/types';
 import { isWhitespaceOnly } from '@/lib/whitespace';
 import { HunkBar } from './HunkBar';
 
@@ -10,7 +11,7 @@ import { HunkBar } from './HunkBar';
  * button that expands it, no verdict bar.
  * Expanded and `toggleable`: the usual header with a collapse button.
  */
-export function HunkHeader({ row, path, toggleable, onToggle }: { row: Extract<Row, { kind: 'hunk' }>; path: string; toggleable: boolean; onToggle: (open: boolean) => void }) {
+export function HunkHeader({ row, file, toggleable, onToggle }: { row: Extract<Row, { kind: 'hunk' }>; file: DiffFile; toggleable: boolean; onToggle: (open: boolean) => void }) {
   const { hunk } = row;
   if (row.collapsed && hunk.kind === 'text') {
     return (
@@ -32,7 +33,7 @@ export function HunkHeader({ row, path, toggleable, onToggle }: { row: Extract<R
           <p className="font-mono text-xs text-muted-foreground">{hunk.header}</p>
         </div>
       ) : <p className="font-mono text-xs text-muted-foreground">{hunk.header}</p>)}
-      <HunkBar hunk={hunk} path={path} commentable={hunk.kind === 'text'} />
+      <HunkBar hunk={hunk} file={file} commentable={hunk.kind === 'text'} />
     </div>
   );
 }

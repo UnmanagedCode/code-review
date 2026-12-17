@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { dedupeCopies, type ShownThread } from '@/lib/compare';
 import { decorateRows } from '@/lib/decorate';
+import { selectionText } from '@/lib/chip';
 import { collapseRows, type Row } from '@/lib/diffRows';
 import { languageFor } from '@/lib/highlight';
 import { onFile, onLines, rangeLabel, rangeMarks } from '@/lib/ranges';
@@ -17,6 +18,7 @@ import { TOUCH_QUERY } from '@/lib/textEntry';
 import { useMediaQuery, WIDE_QUERY } from '@/lib/useMediaQuery';
 import { isWhitespaceOnly } from '@/lib/whitespace';
 import { useDiffPrefs } from '@/state/diffPrefs';
+import { useAddToPrompt } from '@/state/addToPrompt';
 import { useDropped } from '@/state/dropped';
 import { useReviewCtx } from '@/state/reviewContext';
 import { CodeGitFileLink } from '@/features/common/CodeGitLink';
@@ -135,6 +137,7 @@ export function FileDiff({ onBack, extra }: { onBack?: () => void; extra?: React
   const prefs = useDiffPrefs();
   const route = useRoute();
   const dropped = useDropped(ctx.id);
+  const chip = useAddToPrompt();
   const textFile = !!file && !file.binary && !file.tooLarge;
   const resetKey = `${ctx.id}:${file?.path}`;
   const [limit, setLimit] = useState(CHUNK_ROWS);
@@ -271,6 +274,7 @@ export function FileDiff({ onBack, extra }: { onBack?: () => void; extra?: React
    * What renders under a row: tombstone notices, thread cards, then the selection toolbar or composer.
    * A comparison thread whose two copies fall under one row shows once, as its round-B copy.
    */
+  const addSel = (s: { side: Side; start: number; end: number }) => () => chip!.add(() => ({ kind: 'lines', file, side: s.side, start: s.start, end: s.end, text: selectionText(file, ctx.fileDiff.rows, s.side, s.start, s.end) }));
   const belowRow = (keys: string[], endsSelection: boolean) => {
     const threads = dedupeCopies(keys.flatMap((k) => threadsByRow.get(k) ?? []));
     const notices = keys.flatMap((k) => tombstones.get(k) ?? []);
@@ -289,11 +293,13 @@ export function FileDiff({ onBack, extra }: { onBack?: () => void; extra?: React
                 anchor={{ kind: 'lines', file: file.path, side: sel.selection.side, startLine: sel.selection.start, endLine: sel.selection.end }}
                 label={selectionLabel(sel.selection)}
                 onClose={sel.clear}
+                actions={chip && <Button type="button" variant="ghost" size="sm" disabled={chip.busy} onClick={addSel(sel.selection)}>Add to prompt</Button>}
               />
             ) : (
               <div role="toolbar" aria-label="Selection" className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-1.5">
                 <span>{selectionLabel(sel.selection)}</span>
                 <Button size="sm" onClick={sel.openComposer}>Comment</Button>
+                {chip && <Button size="sm" variant="outline" disabled={chip.busy} onClick={addSel(sel.selection)}>Add to prompt</Button>}
                 <Button size="sm" variant="ghost" onClick={sel.clear}>Clear</Button>
               </div>
             )}
@@ -310,7 +316,7 @@ export function FileDiff({ onBack, extra }: { onBack?: () => void; extra?: React
       const toggleable = collapse.toggleable(id) && (r.collapsed || !selectionTouches(sel.selection, r.hunk.lines));
       return (
         <Fragment key={r.key}>
-          <HunkHeader row={r} path={file.path} toggleable={toggleable} onToggle={(open) => collapse.setOpen(id, open)} />
+          <HunkHeader row={r} file={file} toggleable={toggleable} onToggle={(open) => collapse.setOpen(id, open)} />
           {r.collapsed && belowRow(keysOf(r.hunk.lines), false)}
         </Fragment>
       );
@@ -352,7 +358,7 @@ export function FileDiff({ onBack, extra }: { onBack?: () => void; extra?: React
       {!textFile && (
         <div className="flex flex-col gap-2 p-3">
           <p className="text-sm text-muted-foreground">{file.binary ? 'Binary file changed' : 'Too large to diff'}</p>
-          {file.hunks.map((h) => <HunkBar key={h.id} hunk={h} path={file.path} commentable={false} />)}
+          {file.hunks.map((h) => <HunkBar key={h.id} hunk={h} file={file} commentable={false} />)}
         </div>
       )}
       {textFile && !ctx.readOnly && <CommentHint />}

@@ -86,6 +86,7 @@ Then Settings → Plugins → Rescan, and enable.
 - Every checkout, local or on a System, is read through cc's `POST /api/exec` and located through `GET /api/projects/:name/location`: **code-review needs a code-conductor that serves both** (an older cc answers `CONDUCTOR_UNAVAILABLE`).
 - Round comparisons are read-only. They diff the two rounds' heads, limited to files either round reviews, so when the base moved between the rounds those files also show the upstream changes. Base-side threads are listed (Not in diff), not placed.
 - Each System that holds a reviewed project needs `git` ≥ 2.17 (`status --porcelain=v2 --no-ahead-behind`), a POSIX `sh`, `mkdir`, `cp`, `touch -r`, `rm`, `ls`, `awk`, `wc`, `realpath`, `readlink` and `cat`, and a `TMPDIR` (default `/tmp`) that is absolute and outside the project's tree.
+- Add to prompt replaces any context chip pending in the recipient's composer (cc holds one per session).
 - The commit-filter view of a range review is read-only.
 - Past-round views are read-only; open/resolved there is the thread's current status (unless it went outdated later), and they show no verdicts.
 - Uncommitted edits are not pushed: the UI re-fetches on focus or an interval.

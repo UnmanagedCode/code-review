@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
-import { BRIDGE_CODES, bridgeMessage, errorText, messageFor, UNREACHABLE } from './refusals';
+import { BRIDGE_CODES, bridgeMessage, chipMessage, errorText, messageFor, UNREACHABLE } from './refusals';
 
 const backendSource = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'src', 'refusals.js'), 'utf8');
 const codes = [...backendSource.slice(0, backendSource.indexOf('};')).matchAll(/\b([A-Z][A-Z_]+):\s*\d{3}/g)].map((m) => m[1]);
@@ -42,4 +42,14 @@ test('the UI’s bridge codes are exactly the backend’s accepted set', () => {
 
 test('the bridge codes are the seven cc defines', () => {
   expect([...BRIDGE_CODES].sort()).toEqual(['HOST_ERROR', 'INVALID_ARGUMENT', 'LOOKUP_FAILED', 'SEND_FAILED', 'SESSION_NOT_LIVE', 'SESSION_NOT_READY', 'SESSION_UNKNOWN']);
+});
+
+// Invariant: an unknown chip refusal still tells the human which code cc sent; every code cc is known to send has its own wording.
+test('chipMessage names an unrecognised code and words each known one specifically', () => {
+  const fallback = chipMessage('ZZZ_NEW');
+  expect(fallback).toContain('ZZZ_NEW');
+  for (const code of ['SESSION_NOT_LIVE', 'VIEW_ONLY', 'REQUEST_FAILED', 'HOST_ERROR', 'INVALID_ARGUMENT', 'TIMEOUT']) {
+    expect(chipMessage(code), code).not.toBe(chipMessage(`${code}_X`));
+    expect(chipMessage(code), code).not.toContain(code);
+  }
 });

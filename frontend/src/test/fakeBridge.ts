@@ -4,10 +4,11 @@ import type { BridgeResult, BridgeSession, CcBridge } from '@/lib/bridge';
 export interface FakeBridge extends CcBridge {
   emit(s: BridgeSession | null): void;
   sendPrompt: ReturnType<typeof vi.fn<(sid: string, text: string) => Promise<BridgeResult>>>;
+  setChip: ReturnType<typeof vi.fn<(sid: string, chip: { title: string; data: string }) => Promise<BridgeResult>>>;
   openSession: ReturnType<typeof vi.fn<(sid: string) => Promise<BridgeResult>>>;
 }
 
-/** Installs `window.ccBridge`; `sendPrompt`/`openSession` resolve `{ok:true}` until programmed otherwise. */
+/** Installs `window.ccBridge`; `sendPrompt`/`openSession`/`setChip` resolve `{ok:true}` until programmed otherwise. */
 export function installBridge(session?: BridgeSession | null): FakeBridge {
   const fns = new Set<(s: BridgeSession | null) => void>();
   const bridge: FakeBridge = {
@@ -20,6 +21,7 @@ export function installBridge(session?: BridgeSession | null): FakeBridge {
     emit(s) { bridge.session = s; fns.forEach((f) => f(s)); },
     openSession: vi.fn(async () => ({ ok: true as const })),
     sendPrompt: vi.fn(async () => ({ ok: true as const })),
+    setChip: vi.fn(async () => ({ ok: true as const })),
   };
   window.ccBridge = bridge;
   return bridge;

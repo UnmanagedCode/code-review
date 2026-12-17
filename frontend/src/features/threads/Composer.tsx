@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/native-select';
 import { Textarea } from '@/components/ui/textarea';
@@ -16,7 +17,7 @@ interface Draft { kind: ThreadKind; severity: Severity | ''; body: string }
 const EMPTY: Draft = { kind: 'comment', severity: '', body: '' };
 
 /** A new thread's form. The unsent draft lives in the draft store, keyed by review and anchor; Cancel and Post clear it. */
-export function Composer({ anchor, label, onClose }: { anchor: ThreadAnchorInput; label: string; onClose: () => void }) {
+export function Composer({ anchor, label, onClose, actions: extra }: { anchor: ThreadAnchorInput; label: string; onClose: () => void; actions?: ReactNode }) {
   const key = `new:${useReviewCtx().id}:${JSON.stringify(anchor)}`;
   const [draft, setDraft] = useDraft(key, EMPTY);
   const { kind, severity, body } = draft;
@@ -54,6 +55,7 @@ export function Composer({ anchor, label, onClose }: { anchor: ThreadAnchorInput
       <Textarea aria-label="Message" autoFocus rows={3} value={body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
       <div className="flex items-center justify-end gap-2">
         <span className={tooLong ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{body.length} / {MAX_BODY_CHARS}</span>
+        {extra}
         <Button type="button" variant="ghost" size="sm" onClick={close}>Cancel</Button>
         <Button type="submit" size="sm" disabled={blocked}>{busy && <Spinner />}Post</Button>
       </div>

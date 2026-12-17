@@ -188,6 +188,18 @@ One implementation (`buildAnchor` in `src/threads.js`) serves `POST …/threads`
 3. `code` is the bridge's, stored verbatim: `INVALID_ARGUMENT`, `SESSION_UNKNOWN`, `SESSION_NOT_LIVE`, `SESSION_NOT_READY`, `SEND_FAILED`, `LOOKUP_FAILED`, `HOST_ERROR`. Any other value is refused `INVALID_ARGUMENT`.
 4. Only `pending` or `failed` submissions accept a result (`SUBMISSION_NOT_PENDING` otherwise), so a failed one can be re-sent and re-reported. Without a bridge the UI shows the text and posts `{ok:true}` for "mark as sent".
 
+### Context chip (bridge)
+
+"Add to prompt" calls `ccBridge.setChip(sessionId, {title, data})` on the review's `recipient`. The method is optional (absent under an older cc and standalone, where the UI offers nothing).
+
+- **Deadline:** `SET_CHIP_TIMEOUT_MS` (`frontend/src/lib/bridge.ts`); `setChipWithin` never rejects.
+- **Result:** `{ok:true}` or `{ok:false, code}`. A deadline is `TIMEOUT`; a throw, a rejection or a malformed answer is `HOST_ERROR`; cc's own codes (`SESSION_NOT_LIVE`, `VIEW_ONLY`, `REQUEST_FAILED`, `INVALID_ARGUMENT`) pass through. Wording lives in `chipMessage` (`lib/refusals.ts`). Nothing is posted to the backend.
+- **`title`:** `<basename>:start-end`, or `<basename>:n`; at most cc's `CHIP_TITLE_MAX` (`CC_CHIP_TITLE_MAX` in `lib/chip.ts`).
+- **`data`:** `buildChip` (`lib/chip.ts`). Line 1 is one line, every untrusted part escaped: `<ref> (project P[, worktree W], review ID) — <what>`. `ref` is `[file:range](cc link)`, or the bare label when there is no link. A blank line, then a backtick fence (longer than any backtick run in the code) holding the code, then an optional truncation marker.
+  - **New side:** `what` is `new side at <head sha[0..7]>` (`new side (working tree)` for an uncommitted review); the link is `http://cc.internal/#open/file/?project=…[&worktree=…]&path=<repo-relative>&line=n[&endLine=m]`.
+  - **Old side:** `what` is `old side at <base sha[0..7]>; line numbers are that revision's`; the link carries no `line`.
+  - **Hunk:** `what` is `hunk <header> (h:<id>), ` then the side text; the fence is `diff`.
+
 ## MCP
 
 - Endpoint `/api/mcp`; tools are namespaced `code-review__<tool>` by cc. `inputSchema`s are flat (`type`, `enum`, `minLength`, `minimum`, `default`, `description`; an array's `items` carries only `type` and `description`, so `propose_groups` checks each group's shape itself). Each tool also declares an `outputSchema` in cc's validated subset (`type` incl. unions, `properties`, `required`, `additionalProperties` on every object, `items`, `enum`, `const`, `anyOf`, `description`); enums appear only on values the plugin's own state machine owns (`review.kind`/`status`, thread `status` and `state`, `anchor.kind`, verdicts, `FileState.status`, hunk and line kinds); free-form history strings (author `role`, thread `kind`/`severity`/`disposition`, submission `status`/`kind`/`code`, a retired group's `reason`) are plain strings. The definitions are in `conductor.plugin.json`.

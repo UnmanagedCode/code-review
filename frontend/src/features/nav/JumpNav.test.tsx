@@ -189,12 +189,13 @@ test('o with a file open on view=guided opens the overview and clears the file',
 // Invariant: s does what Submit round does: it opens the recap and sends nothing; where Submit is disabled the key is inert.
 test('s opens the recap and sends nothing; a closed review ignores it', async () => {
   const bridge = installBridge();
-  const net = stubFetch({ 'POST api/reviews/r-1/submissions/preview': { recap: { round: 1, kind: 'range', nothingToSubmit: false, hunks: null, undecided: [], files: null, outgoing: [], needsYou: [], waiting: 0, text: 'PREVIEW' } } });
+  const net = stubFetch({ 'GET api/checkout': { checkout: { path: '/work/app' } }, 'POST api/reviews/r-1/submissions/preview': { recap: { round: 1, kind: 'range', nothingToSubmit: false, hunks: null, undecided: [], files: null, outgoing: [], needsYou: [], waiting: 0, text: 'PREVIEW' } } });
   const view = renderDiff(<><FileDiff /><SubmitControls onNoRecipient={() => {}} /></>, diffFile({ path: 'a.ts' }), { files });
   await userEvent.setup().keyboard('s');
   expect(await screen.findByRole('dialog')).toBeTruthy();
   expect(bridge.sendPrompt).not.toHaveBeenCalled();
-  expect(net.calls.map((c) => c.url.pathname)).toEqual(['/api/reviews/r-1/submissions/preview']);
+  // The checkout lookup is the chip's (a bridge with setChip is installed); it is not a submission write.
+  expect(net.calls.map((c) => c.url.pathname).filter((p) => p !== '/api/checkout')).toEqual(['/api/reviews/r-1/submissions/preview']);
   view.unmount();
   stubFetch({});
   renderDiff(<><FileDiff /><SubmitControls onNoRecipient={() => {}} /></>, diffFile({ path: 'a.ts' }), { files, review: review({ status: 'closed' }) });

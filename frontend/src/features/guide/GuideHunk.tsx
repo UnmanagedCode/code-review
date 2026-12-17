@@ -42,7 +42,7 @@ export function GuideHunk({ file, hunk, collapse }: { file: DiffFile; hunk: Hunk
         {open}
         <div className="flex flex-col gap-2 px-3 py-2 font-sans">
           <p className="text-sm text-muted-foreground">{file.binary ? 'Binary file changed' : 'Too large to diff'}</p>
-          <HunkBar hunk={hunk} path={file.path} commentable={false} />
+          <HunkBar hunk={hunk} file={file} commentable={false} />
         </div>
       </div>
     );
@@ -86,7 +86,7 @@ function TextHunkRows({ file, hunk, collapse, open, threads: routed }: { file: D
     if (r.kind === 'hunk') {
       return (
         <Fragment key={r.key}>
-          <HunkHeader row={r} path={file.path} toggleable={collapse.toggleable(hid)} onToggle={(o) => collapse.setOpen(hid, o)} />
+          <HunkHeader row={r} file={file} toggleable={collapse.toggleable(hid)} onToggle={(o) => collapse.setOpen(hid, o)} />
           {r.collapsed && below(keysOf(r.hunk.lines))}
         </Fragment>
       );

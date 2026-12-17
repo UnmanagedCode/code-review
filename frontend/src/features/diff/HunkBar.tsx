@@ -1,8 +1,9 @@
-import { MessageSquarePlusIcon } from 'lucide-react';
+import { MessageSquarePlusIcon, TextQuoteIcon } from 'lucide-react';
 import { useState, type Ref } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import type { Hunk, Verdict } from '@/lib/types';
+import type { DiffFile, Hunk, Verdict } from '@/lib/types';
+import { useAddToPrompt } from '@/state/addToPrompt';
 import { useReviewCtx } from '@/state/reviewContext';
 import { useReviewActions } from '@/state/threads';
 import { SEGMENT_SHAPE } from '@/features/common/segment';
@@ -50,10 +51,11 @@ export function VerdictChoice({ label, labels, value, disabled, onChange, again,
   );
 }
 
-/** Per-hunk verdict toggle and "comment on hunk". No bar at all in the commit-filter, past-round and comparison views. `path`: the hunk's file, whose cached diff the verdict patches. */
-export function HunkBar({ hunk, path, commentable }: { hunk: Hunk; path: string; commentable: boolean }) {
+/** Per-hunk verdict toggle and "comment on hunk". No bar at all in the commit-filter, past-round and comparison views. `file`: the hunk's file, whose cached diff the verdict patches. A text hunk also offers Add to prompt (a cc chip), which writes nothing to the review, so it shows on closed reviews and in Guided too. */
+export function HunkBar({ hunk, file, commentable }: { hunk: Hunk; file: DiffFile; commentable: boolean }) {
   const { review, readOnly, commit, pastView } = useReviewCtx();
   const actions = useReviewActions();
+  const chip = useAddToPrompt();
   const [composing, setComposing] = useState(false);
   if (commit || pastView) return null;
   const hasVerdicts = review.kind !== 'uncommitted';
@@ -61,10 +63,13 @@ export function HunkBar({ hunk, path, commentable }: { hunk: Hunk; path: string;
   return (
     <div className="flex flex-wrap items-center gap-2 py-1">
       {hasVerdicts && (
-        <VerdictChoice label="Hunk verdict" labels={['Accept', 'Reject']} value={hunk.verdict ?? 'pending'} disabled={closed} onChange={(v) => actions.setVerdict(path, hunk.id, v, hunk.verdict)} />
+        <VerdictChoice label="Hunk verdict" labels={['Accept', 'Reject']} value={hunk.verdict ?? 'pending'} disabled={closed} onChange={(v) => actions.setVerdict(file.path, hunk.id, v, hunk.verdict)} />
       )}
       {commentable && !readOnly && (
         <Button size="sm" variant="ghost" onClick={() => setComposing(true)}><MessageSquarePlusIcon />Comment on hunk</Button>
+      )}
+      {chip && hunk.kind === 'text' && (
+        <Button size="sm" variant="ghost" disabled={chip.busy} onClick={() => chip.add(() => ({ kind: 'hunk', file, hunk }))}><TextQuoteIcon />Add to prompt</Button>
       )}
       {composing && (
         <div className="basis-full"><Composer anchor={{ kind: 'hunk', hunkId: hunk.id }} label="This hunk" onClose={() => setComposing(false)} /></div>

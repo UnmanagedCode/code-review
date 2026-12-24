@@ -2036,6 +2036,111 @@ try {
     }, { headless: true, viewport: vp });
   }
 
+  // 27. "Open L…" editor links on every hunk, with a stub cc bridge: exact where the checkout holds the code shown (the syntax
+  // review), "near" where it does not (the range review's HEAD has moved), on expanded, collapsed, binary and guided hunks,
+  // none on a deleted file or without the bridge. Desktop, phone and narrow phone, light and dark. The href and layout only:
+  // cc's bridge, which handles the click, is stubbed.
+  // Earlier steps refresh the range review, so move its checkout's HEAD past it here. The same commit deletes a file, and a
+  // review of that commit holds the deleted file (the range review has none: its b.js reads as renamed to c.js).
+  world.commit('feature', { 'wide.js': null }, 'delete wide.js');
+  const deletion = (await world.call('POST', 'reviews', { project: 'app', worktree: 'feature', kind: 'commit', title: 'Deletion' })).review.id;
+  for (const [vp, name] of [[{ width: 1280, height: 800 }, 'desktop'], [{ width: 390, height: 844 }, 'phone'], [{ width: 320, height: 720 }, 'narrow']]) {
+    await withPage(async (page) => {
+      const errors = watchErrors(page);
+      const shot = shotter(page);
+      await page.addInitScript(STUB_BRIDGE);
+      const links = page.getByRole('link', { name: /in editor$/ });
+      const read = () => links.evaluateAll((els) => els.map((a) => {
+        const row = a.parentElement;
+        const before = a.previousElementSibling?.getBoundingClientRect();
+        const r = a.getBoundingClientRect();
+        const header = a.closest('.sticky');
+        return {
+          text: a.textContent, query: Object.fromEntries(new URLSearchParams(a.getAttribute('href').split('?')[1])),
+          inside: r.left >= 0 && r.right <= document.documentElement.clientWidth + 0.5,
+          overflows: [row, header].some((el) => el && el.scrollWidth > el.clientWidth + 1),
+          sharesRow: !!before && r.top < before.bottom && r.bottom > before.top,
+        };
+      }));
+      const fits = (got, label) => {
+        assert.ok(got.length, `${label}: has links`);
+        for (const l of got) {
+          assert.ok(l.inside, `${label}: "${l.text}" lies inside the viewport`);
+          assert.ok(!l.overflows, `${label}: the row of "${l.text}" has no sideways overflow`);
+          if (name !== 'narrow') assert.ok(l.sharesRow, `${label}: "${l.text}" shares its row`);
+        }
+      };
+      const exact = (got, label) => {
+        for (const l of got) {
+          const m = /^Open L(\d+)(?:–(\d+))?$/.exec(l.text);
+          assert.ok(m, `${label}: "${l.text}" is exact`);
+          assert.deepEqual([l.query.line, l.query.endLine], [m[1], m[2]], label);
+        }
+      };
+      // Accept the range review's first a.js hunk, so one is collapsed.
+      const [first] = (await world.call('GET', `reviews/${range}/diff?file=a.js`)).files[0].hunks;
+      await world.call('PUT', `reviews/${range}/hunks/${first.id}/verdict`, { verdict: 'accepted' });
+
+      for (const scheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: scheme });
+        const tag = `${name}-${scheme}`;
+
+        // Exact, and the same lines with Ignore whitespace on.
+        await page.goto(q({ worktree: 'syntax', review: syntax, file: 'hl.ts' }));
+        await page.getByRole('link', { name: /^Open L.* of hl\.ts in editor$/ }).first().waitFor();
+        const plain = await read();
+        fits(plain, `syntax ${tag}`);
+        exact(plain, `syntax ${tag}`);
+        assert.ok(plain.every((l) => l.query.project === 'app' && l.query.worktree === 'syntax' && l.query.path === 'hl.ts'));
+        await shot(`27-editor-exact-${tag}`);
+        await page.getByRole('button', { name: /^Diff options/ }).click();
+        await page.getByRole('menuitemcheckbox', { name: 'Ignore whitespace', exact: true }).click();
+        await page.getByRole('button', { name: /whitespace only$/ }).waitFor();
+        const ignoring = await read();
+        fits(ignoring, `syntax ignore-ws ${tag}`);
+        assert.deepEqual(ignoring.map((l) => l.query), plain.map((l) => l.query), 'Ignore whitespace moves no link');
+        await page.getByRole('button', { name: /whitespace only$/ }).scrollIntoViewIfNeeded();
+        await shot(`27-editor-ignore-whitespace-${tag}`);
+        await page.getByRole('button', { name: /^Diff options/ }).click();
+        await page.getByRole('menuitemcheckbox', { name: 'Ignore whitespace', exact: true }).click();
+
+        // Near: only the start line, on expanded and collapsed hunks.
+        await page.goto(q({ review: range, file: 'a.js' }));
+        await page.getByRole('button', { name: ACCEPTED_SUMMARY }).first().waitFor();
+        await page.getByRole('link', { name: /^Open near L\d+ of a\.js in editor$/ }).first().waitFor();
+        const near = await read();
+        fits(near, `range ${tag}`);
+        assert.equal(near.length, await page.locator('[data-hunk-id]').count(), 'every hunk has a link');
+        assert.ok(near.every((l) => /^Open near L\d+$/.test(l.text) && l.query.line && !('endLine' in l.query)), `near ${tag}`);
+        await shot(`27-editor-near-${tag}`);
+
+        await page.goto(q({ review: range, file: 'logo.bin' }));
+        const binary = page.getByRole('link', { name: 'Open logo.bin in editor' });
+        await binary.waitFor();
+        assert.equal(await binary.textContent(), 'Open in editor');
+        assert.ok((await read()).every((l) => l.inside && !l.overflows && !('line' in l.query)), `binary ${tag}`);
+        await shot(`27-editor-binary-${tag}`);
+
+        await page.goto(q({ review: deletion, file: 'wide.js' }));
+        await page.getByRole('grid').waitFor();
+        assert.equal(await links.count(), 0, 'a deleted file has no link');
+
+        await page.goto(q({ worktree: 'guided', review: guided, view: 'guided', step: 'g1' }));
+        await links.first().waitFor();
+        fits(await read(), `guided ${tag}`);
+        await shot(`27-editor-guided-${tag}`);
+      }
+      assert.deepEqual(errors, []);
+    }, { headless: true, viewport: vp });
+  }
+  await withPage(async (page) => {
+    const errors = watchErrors(page);
+    await page.goto(q({ worktree: 'syntax', review: syntax, file: 'hl.ts' }));
+    await page.getByRole('grid').locator('[data-token]').first().waitFor();
+    assert.equal(await page.getByRole('link', { name: /in editor$/ }).count(), 0, 'no editor link without cc');
+    assert.deepEqual(errors, []);
+  }, { headless: true, viewport: { width: 1280, height: 800 } });
+
   console.log('golden path ok');
 } finally {
   await world.close();

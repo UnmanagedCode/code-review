@@ -5,6 +5,7 @@ import { byFile, guideSteps, stepAt, type Step } from '@/lib/guide';
 import type { GuideGroup, Verdict } from '@/lib/types';
 import { LEAVE_FILE, navigate, useRoute } from '@/lib/route';
 import { useClearedGroups } from '@/state/clearedGroups';
+import { useWatchCheckout } from '@/state/editorPlace';
 import { useGroupActions } from '@/state/groups';
 import { useReviewCtx } from '@/state/reviewContext';
 import { Empty } from '@/features/common/States';
@@ -134,6 +135,7 @@ function StepBody({ step, steps, onBack }: { step: Step; steps: Step[]; onBack?:
 export function GuideStepView({ onBack }: { onBack?: () => void } = {}) {
   const { guide } = useReviewCtx();
   const route = useRoute();
+  useWatchCheckout();
   const steps = useMemo(() => (guide ? guideSteps(guide) : []), [guide]);
   const step = stepAt(steps, route.step);
   const retired = !step && route.step ? guide?.retired.find((r) => r.id === route.step) : undefined;

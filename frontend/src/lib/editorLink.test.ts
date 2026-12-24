@@ -73,3 +73,16 @@ test('a display copy of a hunk links the raw hunk\'s lines', () => {
   const copy = hunk({ lines: lines('c3') });
   expect(query(editorLink(PLACE, diffFile({ hunks: [raw] }), copy, true)!.href)).toMatchObject({ line: '2', endLine: '3' });
 });
+
+// Invariant: no hunk is too large to link: tracked files have no line cap, and a throw here unmounts the page.
+test('a hunk with 300k added lines still spans them', () => {
+  const big = hunk({ lines: Array.from({ length: 300_000 }, (_, i) => ({ t: 'add' as const, old: null, new: i + 1, text: 'x' })) });
+  expect(hunkSpan(big)).toEqual({ start: 1, end: 300_000 });
+});
+
+// Invariant: a hunk the file does not list opens the file rather than crashing.
+test('a hunk missing from the file links the file without a line', () => {
+  const link = editorLink(PLACE, diffFile({ hunks: [hunk()] }), hunk({ id: 'zz' }), true)!;
+  expect(link.text).toBe('Open in editor');
+  expect(query(link.href)).not.toHaveProperty('line');
+});

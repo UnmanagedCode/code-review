@@ -13,8 +13,9 @@ export function EditorLink({ file, hunk }: { file: DiffFile; hunk: Hunk }) {
   const link = place && editorLink(review, file, hunk, place === 'exact');
   if (!link) return null;
   // Foreground, not primary: the primary colour misses AA contrast here.
+  // `-my-1 py-1`: a 24px hit area that takes no more height in the row than the text.
   return (
-    <a href={link.href} aria-label={link.label} title={link.title} className="ml-auto shrink-0 font-sans text-xs text-foreground underline underline-offset-2">
+    <a href={link.href} aria-label={link.label} title={link.title} className="-my-1 ml-auto shrink-0 py-1 font-sans text-xs text-foreground underline underline-offset-2">
       {link.text}
     </a>
   );

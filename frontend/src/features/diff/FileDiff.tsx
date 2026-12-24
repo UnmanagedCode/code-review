@@ -363,7 +363,7 @@ export function FileDiff({ onBack, extra }: { onBack?: () => void; extra?: React
           <p className="text-sm text-muted-foreground">{file.binary ? 'Binary file changed' : 'Too large to diff'}</p>
           {file.hunks.map((h) => (
             <div key={h.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <div className="min-w-0 flex-1 basis-48"><HunkBar hunk={h} file={file} commentable={false} /></div>
+              <div className="flex-auto"><HunkBar hunk={h} file={file} commentable={false} /></div>
               <EditorLink file={file} hunk={h} />
             </div>
           ))}

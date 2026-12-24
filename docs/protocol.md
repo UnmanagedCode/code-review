@@ -349,6 +349,6 @@ The page keeps its state in the query string (`?…`, never the hash) and writes
 | near | `line` only (the range's start) |
 | no new-side line | neither |
 
-- **Exact** (`useEditorPlace`, `frontend/src/state/editorPlace.ts`): an uncommitted review; or `GET /checkout` has `headSha` equal to the shown head (`shownHeadSha`) and `dirty` false, and its last read succeeded. No link when `checkoutGone` or `exists` is false. `headMoved` is not used: it is always false on a commit review.
+- **Exact** (`useEditorPlace`, `frontend/src/state/editorPlace.ts`): an uncommitted review; or `GET /checkout` has `headSha` equal to the shown head (`shownHeadSha`) and `dirty` false, and its last read succeeded. No link when `checkoutGone` (the checkout is then not read), when `exists` is false, or when `GET /checkout` refuses with `PROJECT_UNKNOWN` or `CHECKOUT_UNKNOWN`; any other refusal is near. `headMoved` is not used: it is always false on a commit review.
 
 **Citation links.** A message citation (`path#L10-L20`) renders as `?<route>&file=<path>&side=new&lines=10-20`, built from the route serialiser, never from the message text. Inside a comparison it also sets `round=<the message's round>` and clears `compare`. Paths that start with `/` or contain a `..` segment are left as text, like the backend's citation resolver. A markdown link whose destination is a listed citation (`[label](path#L10-L20)`) renders the same route link, labelled by its label.

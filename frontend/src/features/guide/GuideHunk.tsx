@@ -44,7 +44,7 @@ export function GuideHunk({ file, hunk, collapse }: { file: DiffFile; hunk: Hunk
         <div className="flex flex-col gap-2 px-3 py-2 font-sans">
           <p className="text-sm text-muted-foreground">{file.binary ? 'Binary file changed' : 'Too large to diff'}</p>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <div className="min-w-0 flex-1 basis-48"><HunkBar hunk={hunk} file={file} commentable={false} /></div>
+            <div className="flex-auto"><HunkBar hunk={hunk} file={file} commentable={false} /></div>
             <EditorLink file={file} hunk={hunk} />
           </div>
         </div>

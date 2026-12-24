@@ -150,3 +150,60 @@ test('the checkout is polled once however many hunks are shown, and a moved head
   await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
   expect(net.count('GET api/checkout')).toBe(before + 2);
 });
+
+// Invariant: a link that was exact is not left so by a later read that fails, and recovers with the next good one.
+test('a refused poll turns exact into near, and the next good one turns it back', async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  let refused = false;
+  serve(() => (refused ? refusal('CONDUCTOR_UNAVAILABLE', 502) : checkout()));
+  show();
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(texts()).toEqual(EXACT);
+  refused = true;
+  await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+  expect(texts()).toEqual(NEAR);
+  refused = false;
+  await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+  expect(texts()).toEqual(EXACT);
+});
+
+// Invariant: a worktree or project cc no longer knows has no file to open, whether or not it was read before.
+test('a checkout refused as unknown has no link', async () => {
+  for (const code of ['CHECKOUT_UNKNOWN', 'PROJECT_UNKNOWN']) {
+    vi.useFakeTimers({ now: 1_000_000 });
+    resetResources();
+    let removed = false;
+    serve(() => (removed ? refusal(code, 404) : checkout()));
+    const view = show();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(texts(), code).toEqual(EXACT);
+    removed = true;
+    await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+    expect(texts(), code).toEqual([]);
+    view.unmount();
+    resetResources();
+    serve(() => refusal(code, 404));
+    const first = show();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(texts(), `${code} on the first read`).toEqual([]);
+    first.unmount();
+    vi.useRealTimers();
+  }
+});
+
+// Invariant: a review already known to have lost its checkout reads and polls nothing.
+test('a gone checkout is not polled', async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const net = serve();
+  // Without setChip, Add to prompt reads no checkout either, so every read counted would be the links'.
+  window.ccBridge!.setChip = undefined;
+  show({}, { review: review({ checkoutGone: true }) });
+  await act(() => vi.advanceTimersByTimeAsync(POLL_MS * 2));
+  expect(net.count('GET api/checkout')).toBe(0);
+});
+
+// Invariant: a commit filter too short to compare with the checkout's sha is never taken as exact.
+test('an abbreviated commit filter is near', async () => {
+  serve();
+  expect(await settled({}, { commit: HEAD.slice(0, 7), readOnly: true })).toEqual(NEAR);
+});

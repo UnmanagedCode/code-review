@@ -121,8 +121,9 @@ const DIR_LEFT = 11;
 const LEFT_MARK = 'code-review: private index dir left behind';
 // Exit code of a script: git cannot read the index, or (SCAN) it is not a regular file. INDEX_UNREADABLE.
 const INDEX_ODD = 14;
-// After a git command that reads the index failed: INDEX_ODD when git cannot read the index at all, else exit 8.
-const INDEX_OR_FAIL = `{ ${GIT} ls-files >/dev/null 2>&1 || exit ${INDEX_ODD}; exit 8; }`;
+// After a git command that reads the index failed: INDEX_ODD when git cannot read the index though it can use the
+// repository (`rev-parse --git-dir` reads no index; it fails too on dubious ownership or a broken config), else exit 8.
+const INDEX_OR_FAIL = `{ ! ${GIT} ls-files >/dev/null 2>&1 && ${GIT} rev-parse --git-dir >/dev/null 2>&1 && exit ${INDEX_ODD}; exit 8; }`;
 
 // Every script enters the checkout first; `$1` is its path.
 const CD = 'cd -- "$1" || exit 3; shift';

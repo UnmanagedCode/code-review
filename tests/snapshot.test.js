@@ -824,6 +824,22 @@ test('a git command failing on a readable index stays a loud plain Error, never 
   assert.deepEqual(fs.readdirSync(tmp), []);
 });
 
+for (const [why, refuse] of [
+  ['its ownership is dubious', () => ({ GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' })],
+  ['its config cannot be parsed', (dir) => { fs.appendFileSync(path.join(dir, '.git', 'config'), '[broken\n'); return {}; }],
+]) {
+  test(`a repository git refuses as a whole because ${why} is a loud plain Error, never INDEX_UNREADABLE`, async () => {
+    // Invariant: INDEX_UNREADABLE blames the index only when git can otherwise use the repository.
+    const r = repo();
+    r.commit({ 'a.txt': 'a\n' });
+    // No global or system config, so no `safe.directory` of the machine's lets the owner check pass.
+    cc.state.execEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...refuse(r.dir) };
+    for (const read of [() => statusOf(localPlace(r.dir)), () => snapOf(r, 'uncommitted')]) {
+      await assert.rejects(read(), (e) => !e.code && /dubious ownership|bad config/.test(e.message));
+    }
+  });
+}
+
 test('a failure after the private dir is made (the index cannot be copied) removes it and refuses TEMP_UNUSABLE', async () => {
   const r = repo();
   r.commit({ 'a.txt': 'a\n' });

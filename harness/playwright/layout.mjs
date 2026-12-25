@@ -1,5 +1,5 @@
-// Layout checks that need a real engine (happy-dom has no layout): the review pane's tabs stay inside their row. Own
-// seeded world.
+// Layout checks that need a real engine (happy-dom has no layout): the review pane's tabs stay inside their row, and
+// a dialog's footer and Close stay usable. Own seeded world.
 // Run: node harness/playwright/layout.mjs   (needs `npm install` first, for frontend/dist)
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -26,6 +26,8 @@ function watchErrors(page) {
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   return errors;
 }
+
+const MAIN_SIZES = [[1280, 800], [1280, 400], [1280, 260], [390, 844], [320, 568], [390, 260]];
 
 let failures = 0;
 const check = async (label, fn) => {
@@ -75,10 +77,83 @@ async function tabs(page) {
   }
 }
 
+/** A dialog's footer and Close at the current size, at both ends of its scroll. */
+async function assertDialog(page) {
+  const dialog = page.getByRole('dialog');
+  for (const end of ['top', 'bottom']) {
+    const bad = await dialog.evaluate((d, at) => {
+      d.scrollTop = at === 'top' ? 0 : d.scrollHeight;
+      const box = (n) => n.getBoundingClientRect();
+      const outer = box(d);
+      const out = [];
+      const buttons = [...d.querySelectorAll('[data-slot=dialog-footer] button')];
+      if (!buttons.length) out.push('no footer button');
+      for (const b of buttons) {
+        const r = box(b);
+        const inside = r.top >= Math.max(0, outer.top) - 0.5 && r.bottom <= Math.min(innerHeight, outer.bottom) + 0.5
+          && r.left >= Math.max(0, outer.left) - 0.5 && r.right <= Math.min(innerWidth, outer.right) + 0.5;
+        if (!inside) out.push(`footer button "${b.textContent.trim()}" out of sight (y ${Math.round(r.top)}..${Math.round(r.bottom)})`);
+      }
+      if (d.scrollWidth > d.clientWidth) out.push(`sideways overflow ${d.scrollWidth - d.clientWidth}px`);
+      return out;
+    }, end);
+    assert.deepEqual(bad, [], `scrolled to the ${end}`);
+  }
+  await dialog.evaluate((d) => { d.scrollTop = 0; });
+  const close = await dialog.locator(':scope > button').boundingBox();
+  assert.ok(close.width >= 24 && close.height >= 24, `Close is ${close.width}×${close.height}`);
+  const title = await dialog.locator('[data-slot=dialog-title]').boundingBox();
+  const apart = title.x + title.width <= close.x || title.y >= close.y + close.height || title.y + title.height <= close.y;
+  assert.ok(apart, 'Close is clear of the title');
+}
+
+// A stub cc bridge whose sends fail, which is what opens the delivery dialog.
+const FAILING_BRIDGE = () => {
+  window.ccBridge = { session: undefined, onSession: () => () => {}, openSession: async () => ({ ok: true }), sendPrompt: async () => ({ ok: false, code: 'SESSION_NOT_READY' }), setChip: async () => ({ ok: true }) };
+};
+
+// B. Every dialog footer button is in view, Close is large enough and clear of the title, nothing overflows sideways.
+async function dialogs(page) {
+  world.session('s-long', { worktree: 'feature', title: 'A very long session title that goes on and on and on forever' });
+  await world.call('PATCH', `reviews/${range}`, { recipient: 's-long' });
+  const submit = () => page.getByRole('button', { name: 'Submit round' }).click();
+  const recap = () => page.getByRole('list', { name: 'What this round sends' }).waitFor();
+  const DIALOGS = {
+    'new-review': [q({}), async () => {
+      await page.getByRole('button', { name: 'New review' }).click();
+      await page.getByRole('radiogroup', { name: 'What to review' }).waitFor();
+    }],
+    recap: [q({ review: range }), async () => { await submit(); await recap(); }],
+    recipient: [q({ review: range }), async () => { await page.getByRole('button', { name: /^Recipient:/ }).click(); }],
+    'failed-send': [q({ review: range }), async () => {
+      await submit();
+      await recap();
+      await page.getByRole('button', { name: /^Send to/ }).click();
+      await page.getByText(/busy or switching models/).waitFor();
+    }],
+  };
+  for (const [w, h] of MAIN_SIZES) {
+    for (const [name, [url, openDialog]] of Object.entries(DIALOGS)) {
+      await check(`B ${name} ${w}x${h}`, async () => {
+        // Opened at a tall height so the opener is reachable, then measured at the height under test.
+        await page.setViewportSize({ width: w, height: 844 });
+        await page.goto(url);
+        await openDialog();
+        await page.setViewportSize({ width: w, height: h });
+        await page.waitForTimeout(250); // the dialog's enter animation
+        await shot(page, `dialog-${name}-${w}x${h}`);
+        await assertDialog(page);
+      });
+    }
+  }
+  await world.call('PATCH', `reviews/${range}`, { recipient: 's-author' });
+}
+
 try {
   await run(async (page) => {
     await tabs(page);
   });
+  await run(dialogs, FAILING_BRIDGE);
   assert.equal(failures, 0, `${failures} layout check(s) failed`);
   console.log('layout ok');
 } finally {

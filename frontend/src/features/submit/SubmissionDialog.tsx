@@ -48,7 +48,7 @@ export function SubmissionDialog({ sub, title }: { sub: ReturnType<typeof useSub
           <Alert variant="warning"><AlertDescription id="retry-warning">The prompt may already have arrived, so retrying could deliver it twice.</AlertDescription></Alert>
         )}
         <Textarea ref={textRef} readOnly rows={10} aria-label="Prompt" value={submission?.text ?? ''} className="font-mono text-xs" />
-        <DialogFooter className="sm:flex-wrap">
+        <DialogFooter>
           {dialogState?.phase === 'manual' ? (
             <Button variant="ghost" onClick={sub.close}>Close</Button>
           ) : (

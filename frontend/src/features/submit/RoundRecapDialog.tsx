@@ -81,13 +81,15 @@ export function RoundRecapDialog({ sub, onNoRecipient }: { sub: ReturnType<typeo
             </div>
           )}
         </div>
-        <DialogFooter className="sm:flex-nowrap sm:items-center">
-          <p className="min-w-0 text-xs text-muted-foreground sm:mr-auto sm:flex-1">Delivery shows up in the review header; a failed send keeps Retry and Copy prompt.</p>
-          <Button variant="ghost" className="shrink-0" disabled={busy} onClick={sub.close}>Cancel</Button>
-          <Button disabled={busy || blocked} onClick={send} className="min-w-0 max-w-full sm:max-w-[18rem]" title={label}>
-            {busy ? <Spinner /> : <SendIcon />}
-            {bridge ? <><span className="shrink-0">Send to </span><span className="truncate">{label}</span></> : 'Compose prompt'}
-          </Button>
+        <DialogFooter>
+          <p className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">Delivery shows up in the review header; a failed send keeps Retry and Copy prompt.</p>
+          <div className="flex min-w-0 max-w-full gap-2">
+            <Button variant="ghost" className="shrink-0" disabled={busy} onClick={sub.close}>Cancel</Button>
+            <Button disabled={busy || blocked} onClick={send} className="min-w-0 max-w-[18rem] shrink" title={label}>
+              {busy ? <Spinner /> : <SendIcon />}
+              {bridge ? <><span className="shrink-0">Send to </span><span className="truncate">{label}</span></> : 'Compose prompt'}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

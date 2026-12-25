@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { exec, EXEC_MAX_OUTPUT_BYTES } from './exec.js';
+import { exec, EXEC_MAX_OUTPUT_BYTES, UNREACHABLE } from './exec.js';
 import { Refusal } from './refusals.js';
 
 export const MAX_DIFF_BYTES = 64 * 1024 * 1024;
@@ -117,8 +117,10 @@ const PATH_MISSING = 10;
 const DIR_LEFT = 11;
 // What a trap prints on stderr when it cannot remove its private dir.
 const LEFT_MARK = 'code-review: private index dir left behind';
-// Exit code of a script whose index is not a regular file: INDEX_UNREADABLE.
+// Exit code of a script: git cannot read the index, or (SCAN) it is not a regular file. INDEX_UNREADABLE.
 const INDEX_ODD = 14;
+// After a git command that reads the index failed: INDEX_ODD when git cannot read the index at all, else exit 8.
+const INDEX_OR_FAIL = `{ ${GIT} ls-files >/dev/null 2>&1 || exit ${INDEX_ODD}; exit 8; }`;
 
 // Every script enters the checkout first; `$1` is its path.
 const CD = 'cd -- "$1" || exit 3; shift';
@@ -162,7 +164,7 @@ if [ -e "$i" ] || [ -L "$i" ]; then
   { cp -P -- "$i" "$d/index" && touch -r "$i" "$d/index"; } || exit 6
 fi
 GIT_INDEX_FILE=$d/index; export GIT_INDEX_FILE
-${GIT} ${DIFF} "$h" > "$d/tracked" || exit 8
+${GIT} ${DIFF} "$h" > "$d/tracked" || ${INDEX_OR_FAIL}
 ${GIT} ls-files --others --exclude-standard -z > "$d/others" || exit 8
 a=$(($(wc -c < "$d/tracked"))) && b=$(($(wc -c < "$d/others"))) || exit 8
 [ "$a" -le "$max" ] && [ "$b" -le "$max" ] && [ $((a + b + 65536)) -le "$cap" ] || exit 9
@@ -474,8 +476,11 @@ function parseStatus(text) {
   return { head, branch, dirty };
 }
 
-/** {head, branch, dirty} from one `git status`. */
-export const statusOf = async (place) => parseStatus((await read(place, STATUS_ARGS)).stdout);
+/** {head, branch, dirty} from one `git status` (null when the checkout is gone). */
+export const statusOf = async (place) => (await probe(place, { path: place.path, status: true })).status;
+
+/** The refusals of a status probe that a read degrades on. */
+export const PROBE_UNREADABLE = ['INDEX_UNREADABLE', ...UNREACHABLE];
 
 // Read-only. $1 the checkout, $2 the main checkout (either may be ''), $3 '1' for status, $4 a commit to test for being an
 // ancestor of HEAD (or ''), then shas. Enters the first that exists (exit PATH_MISSING: neither), prints
@@ -494,7 +499,7 @@ if [ -n "$anc" ] && [ "$w" = checkout ]; then
 fi
 printf '%s\\0%s\\0%s\\0' "$w" "$m" "$a"
 [ "$st" = 1 ] && [ "$w" = checkout ] || exit 0
-${GIT} ${STATUS_ARGS.join(' ')} || exit 8`;
+${GIT} ${STATUS_ARGS.join(' ')} || ${INDEX_OR_FAIL}`;
 
 /**
  * One call on `place`'s system: where a checkout is (`path`, else `mainPath`; '' = none), the first of `shas` missing
@@ -503,8 +508,9 @@ ${GIT} ${STATUS_ARGS.join(' ')} || exit 8`;
  * Resolves {where: 'checkout'|'main'|null, missing: sha|null, status: {head, branch, dirty}|null, rewritten: true|false|null}.
  */
 export async function probe(place, { path, mainPath = '', status = false, shas = [], ancestorOf = '' }) {
-  const r = await call(place, ['sh', '-c', PROBE, 'sh', path ?? '', mainPath ?? '', status ? '1' : '0', ancestorOf ?? '', ...new Set(shas)], 'sh script', { ok: [0, PATH_MISSING], readOnly: true });
+  const r = await call(place, ['sh', '-c', PROBE, 'sh', path ?? '', mainPath ?? '', status ? '1' : '0', ancestorOf ?? '', ...new Set(shas)], 'sh script', { ok: [0, PATH_MISSING, INDEX_ODD], readOnly: true });
   if (r.code === PATH_MISSING) return { where: null, missing: null, status: null, rewritten: null };
+  if (r.code === INDEX_ODD) throw indexUnreadable(path);
   const [where, missing, anc] = r.stdout.split('\0', 3);
   const rest = r.stdout.slice(where.length + missing.length + anc.length + 3);
   return {

@@ -614,6 +614,48 @@ test('a FIFO index is refused INDEX_UNREADABLE without being opened', async () =
   }
 });
 
+for (const [what, damage] of [
+  ['a split index whose shared index file is missing', (dir, shared) => fs.rmSync(shared)],
+  ['a split index whose shared index file is damaged', (dir, shared) => { fs.rmSync(shared); fs.writeFileSync(shared, 'junk'.repeat(64)); }],
+  ['a damaged unsplit index', (dir) => fs.writeFileSync(path.join(dir, '.git', 'index'), 'junk'.repeat(64))],
+  ['an empty index', (dir) => fs.writeFileSync(path.join(dir, '.git', 'index'), '')],
+]) {
+  test(`${what} refuses INDEX_UNREADABLE from a snapshot and a status, naming no temp path`, async () => {
+    // Invariant: an index git cannot read is the refusal INDEX_UNREADABLE, never a plain Error, and leaves no private dir.
+    const r = repo();
+    r.commit({ 'a.txt': 'a\n' });
+    let shared = null;
+    if (what.startsWith('a split')) {
+      r.git('update-index', '--split-index');
+      shared = path.join(r.dir, '.git', fs.readdirSync(path.join(r.dir, '.git')).find((n) => n.startsWith('sharedindex.')));
+    }
+    damage(r.dir, shared);
+    const tmp = pinTmp();
+    for (const read of [() => snapOf(r, 'uncommitted'), () => statusOf(localPlace(r.dir))]) {
+      const res = await attempt(read);
+      assert.equal(res.code, 'INDEX_UNREADABLE');
+      assert.equal(res.reason.includes(tmp) || res.reason.includes('cr-index-'), false, res.reason);
+    }
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  });
+}
+
+test('a git command failing on a readable index stays a loud plain Error, never INDEX_UNREADABLE', async () => {
+  // Invariant: INDEX_UNREADABLE is answered only when git cannot read the index at all; any other failure keeps its stderr.
+  const r = repo();
+  r.commit({ 'a.txt': 'a\n' });
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-bin-'));
+  repos.push({ cleanup: () => fs.rmSync(bin, { recursive: true, force: true }) });
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const tmp = pinTmp();
+  for (const [command, read] of [['diff', () => snapOf(r, 'uncommitted')], ['status', () => statusOf(localPlace(r.dir))]]) {
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfor a; do [ "$a" != ${command} ] || { echo "shim: no ${command}" >&2; exit 1; }; done\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    cc.state.execEnv = { TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}` };
+    await assert.rejects(read(), (e) => !e.code && e.message.includes(`shim: no ${command}`));
+  }
+  assert.deepEqual(fs.readdirSync(tmp), []);
+});
+
 test('a failure after the private dir is made (the index cannot be copied) removes it and refuses TEMP_UNUSABLE', async () => {
   const r = repo();
   r.commit({ 'a.txt': 'a\n' });

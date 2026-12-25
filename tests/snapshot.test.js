@@ -604,6 +604,25 @@ test('uncommitted: the restage cap counts neither plain deletions nor paths list
   assert.deepEqual(statuses(snap, 'z'), ['modified', 'modified', 'deleted']);
 });
 
+test('uncommitted: past the argument budget the remaining restage candidates stay deleted, and the read succeeds', async () => {
+  // Invariant: the paths handed to the finishing call to restage stay within ARGV_BUDGET; candidates past it are plain deletions.
+  const r = repo();
+  const many = Array.from({ length: 1100 }, (_, i) => `m/${String(i).padStart(4, '0')}-${'n'.repeat(240)}.txt`);
+  r.commit(Object.fromEntries(['a-early', ...many, 'z-late'].map((n) => [n, 'one\n'])));
+  r.git('rm', '-q', '--cached', 'a-early', 'z-late');
+  fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), 'a-early\nz-late\n');
+  r.write('a-early', 'two\n');
+  r.write('z-late', 'two\n');
+  r.remove('m');
+  const { snap } = await snapOf(r, 'uncommitted');
+  const [finish] = cc.state.execCalls.filter(isFinish);
+  const restaged = finish.argv.slice(16);
+  assert.ok(restaged.length > 0 && restaged.length < many.length + 2, `${restaged.length} candidates passed`);
+  assert.ok(restaged.reduce((n, p) => n + Buffer.byteLength(p) + 1, 0) <= ARGV_BUDGET);
+  assert.equal(snap.files.length, many.length + 2);
+  assert.deepEqual(snap.files.filter((f) => f.status !== 'deleted').map((f) => [f.path, f.status]), [['a-early', 'modified']]);
+});
+
 test('uncommitted: a path appears once even when other files are deleted, added and untracked at the same time', async () => {
   const r = repo();
   r.commit({ 'a.txt': 'a\n', 'gone.txt': 'g\n', 'b.txt': 'b\n' });

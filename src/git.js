@@ -17,8 +17,10 @@ const BASE_ENV = { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' };
 // fsmonitor off on every call: with core.fsmonitor=true even `git status` starts a detached daemon that writes into .git.
 // splitIndex off on every call: with core.splitIndex=true, writing the private index writes a new `sharedindex.*` into
 // the real .git; off, git still reads an existing split index and writes the private one whole.
+// Hooks off on every call: writing the private index (a diff's stat refresh, `update-index`) runs the repo's
+// `post-index-change`; `/dev/null` is no directory, so no hook is found.
 // (A clean/smudge filter named by the reviewed repo's own .gitattributes still runs on working-tree paths.)
-const BASE_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false'];
+const BASE_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false', '-c', 'core.hooksPath=/dev/null'];
 // Every script that runs git spells it `${GIT}`, never a bare `git`: `cleanArgv` recognises a git-running script by
 // this string and only then prepends the `command -v git` guard (`NEED_GIT`), which turns a missing git into GIT_UNAVAILABLE.
 const GIT = `git ${BASE_ARGS.join(' ')}`;

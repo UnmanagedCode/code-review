@@ -138,6 +138,38 @@ for (const where of ['main', 'worktree']) {
   });
 }
 
+for (const where of ['main', 'worktree']) {
+  for (const via of ['.git/hooks', 'core.hooksPath']) {
+    test(`no read runs the repository's post-index-change hook, installed in ${via}, on the ${where} checkout`, async () => {
+      // Invariant: reads write the private index only and run no hook of the repo's: a post-index-change hook that writes into the checkout never fires.
+      w = await world();
+      w.session('s-agent');
+      const co = where === 'main' ? w.repo : w.addWorktree();
+      const worktree = where === 'main' ? null : 'feature';
+      dirty(co); // a stat-dirty file and an `rm --cached` path: the private index is refreshed and restaged
+      const hooks = via === '.git/hooks' ? path.join(w.repo.dir, '.git', 'hooks') : path.join(path.dirname(w.repo.dir), 'hooks');
+      const ran = path.join(co.dir, 'hook-ran');
+      fs.mkdirSync(hooks, { recursive: true });
+      fs.writeFileSync(path.join(hooks, 'post-index-change'), `#!/bin/sh\necho ran >> '${ran}'\n`, { mode: 0o755 });
+      if (via === 'core.hooksPath') w.repo.git('config', 'core.hooksPath', hooks);
+      co.git('update-index', '--force-write-index');
+      assert.ok(fs.existsSync(ran), 'the hook is live for a write of the index');
+      fs.rmSync(ran);
+      const roots = [w.repo.dir, ...(where === 'worktree' ? [co.dir] : [])];
+      const before = roots.map(treeSig);
+
+      const { review } = await call('POST', '/reviews', { project: 'app', worktree, kind: 'uncommitted' });
+      await call('GET', `/reviews/${review.id}`);
+      await call('GET', `/reviews/${review.id}/diff`);
+      await call('GET', '/reviews?project=app');
+      await call('GET', `/checkout?project=app${worktree ? `&worktree=${worktree}` : ''}`);
+
+      assert.equal(fs.existsSync(ran), false, 'the hook did not run');
+      assert.deepEqual(roots.map(treeSig), before);
+    });
+  }
+}
+
 for (const [packed, hostile] of [[false, false], [true, false], [false, true], [true, true]]) {
   test(`reading an uncommitted review with an unchanged restaged path (rm --cached, file byte-identical) leaves .git untouched, its blob ${packed ? 'packed' : 'loose'}${hostile ? ', with git location variables in the target\'s environment' : ''}`, async () => {
     // Invariant: restaging a path whose blob is already in the real object store neither writes nor freshens it (no loose object or pack mtime moves): blobs are written only to the private dir.

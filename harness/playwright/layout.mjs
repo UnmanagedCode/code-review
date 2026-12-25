@@ -1,11 +1,12 @@
 // Layout checks that need a real engine (happy-dom has no layout): the review pane's tabs stay inside their row, a
-// dialog's footer and Close stay usable, a long thread place stays inside its card, and a jumped-to card ends up
-// centred. Own seeded world.
+// dialog's footer and Close stay usable, a long thread place stays inside its card, a jumped-to card ends up centred,
+// and the success badge is readable. Own seeded world.
 // Run: node harness/playwright/layout.mjs   (needs `npm install` first, for frontend/dist)
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { textContrast } from './contrast.mjs';
 import { BROWSER } from './resolve.mjs';
 import { seed } from './seed.mjs';
 
@@ -219,9 +220,27 @@ async function landing() {
   }
 }
 
+// E. The success badge reads at AA on a card in both themes.
+async function contrast(page) {
+  for (const scheme of ['light', 'dark']) {
+    await check(`E badge ${scheme}`, async () => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(q({ review: range, file: 'a.js' }));
+      const badge = page.getByRole('button', { name: /^@@.*accepted$/ }).locator('[data-slot=badge]').filter({ hasText: 'accepted' });
+      await badge.waitFor();
+      await shot(page, `badge-${scheme}`);
+      const ratio = await textContrast(badge);
+      console.log(`success badge contrast (${scheme}): ${ratio}`);
+      assert.ok(ratio >= 4.5, `${ratio}:1, below 4.5:1`);
+    });
+  }
+}
+
 try {
   await run(async (page) => {
     await tabs(page);
+    await contrast(page);
   });
   await run(dialogs, FAILING_BRIDGE);
   await run(place);

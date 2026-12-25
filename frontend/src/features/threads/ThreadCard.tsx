@@ -120,7 +120,7 @@ export function ThreadCard({ thread, dropped = false, showLocation = false, unpl
         {walked >= 0 && <span className="text-xs text-muted-foreground">thread {walked + 1} of {nav.threads.order.length}</span>}
         {thread.unread > 0 && <Badge variant="default">{thread.unread} unread</Badge>}
         {showLocation && !dropped ? (
-          <Button variant="link" size="sm" className="h-auto p-0 font-mono text-xs"
+          <Button variant="link" size="sm" className="h-auto min-w-0 max-w-full shrink p-0 text-left font-mono text-xs wrap-anywhere whitespace-normal"
             onClick={jump}>
             {linkText(thread, guide, compare)}
           </Button>

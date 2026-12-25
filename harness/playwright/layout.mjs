@@ -1,5 +1,5 @@
-// Layout checks that need a real engine (happy-dom has no layout): the review pane's tabs stay inside their row, and
-// a dialog's footer and Close stay usable. Own seeded world.
+// Layout checks that need a real engine (happy-dom has no layout): the review pane's tabs stay inside their row, a
+// dialog's footer and Close stay usable, and a long thread place stays inside its card. Own seeded world.
 // Run: node harness/playwright/layout.mjs   (needs `npm install` first, for frontend/dist)
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -149,11 +149,37 @@ async function dialogs(page) {
   await world.call('PATCH', `reviews/${range}`, { recipient: 's-author' });
 }
 
+// C. A long thread place stays inside its card, and the thread list does not scroll sideways.
+async function place(page) {
+  const file = await world.longPath();
+  const { thread } = await world.call('POST', `reviews/${range}/threads`, { anchor: { kind: 'lines', file, side: 'new', startLine: 1, endLine: 1 }, kind: 'comment', body: 'A thread on a long path.' });
+  for (const pane of [384, 288]) {
+    await check(`C place pane-${pane}`, async () => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await openWithPane(page, q({ review: range, view: 'threads', file, side: 'new', thread: thread.id }), pane);
+      const panel = page.getByRole('tabpanel', { name: /^Threads/ }).first();
+      const link = panel.getByRole('button', { name: new RegExp(`${path.basename(file)} · L1`) });
+      await link.waitFor();
+      await shot(page, `place-pane-${pane}`);
+      const out = await link.evaluate((el) => {
+        const [a, b] = [el.getBoundingClientRect(), el.closest('article').getBoundingClientRect()];
+        const bad = a.left >= b.left - 0.5 && a.right <= b.right + 0.5 ? [] : [`link ends at x=${Math.round(a.right)}, card at ${Math.round(b.right)}`];
+        for (let n = el; n; n = n.parentElement) {
+          if (['auto', 'scroll'].includes(getComputedStyle(n).overflowY) && n.scrollWidth > n.clientWidth) bad.push(`list scrolls sideways by ${n.scrollWidth - n.clientWidth}px`);
+        }
+        return bad;
+      });
+      assert.deepEqual(out, []);
+    });
+  }
+}
+
 try {
   await run(async (page) => {
     await tabs(page);
   });
   await run(dialogs, FAILING_BRIDGE);
+  await run(place);
   assert.equal(failures, 0, `${failures} layout check(s) failed`);
   console.log('layout ok');
 } finally {

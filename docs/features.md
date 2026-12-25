@@ -188,7 +188,7 @@ The plugin page. Wire calls are in [protocol.md](protocol.md); module layout in 
   | none | no cc bridge, a deleted file, or the checkout is gone: removed, or cc no longer knows the worktree or project | |
 
   - **Lines** are the new side's: a hunk's first to last added line; for a delete-only hunk the context lines either side of the removal. A hunk with no new-side line (file emptied, binary, too large, pure rename, mode change) reads **Open in editor** and opens the file.
-  - **Narrow screens:** where a collapsed row (on a narrow layout) or a binary file's verdict row has no room for the link beside it, the link takes its own row; a collapsed row keeps all the header text and badges it has without the link. On the wide layout a collapsed row's link stays on its row.
+  - **Wrapping:** at every width, where a collapsed row's full content or a binary file's verdict row has no room for the link beside it, the link takes its own row; a collapsed row keeps all the header text and badges it has without the link.
   - **Surfaces:** the Files tab (inline and split; live, closed, commit filter, past round, comparison), collapsed hunks, and Guided step hunks. A renamed file opens at its new path.
   - **Lag:** the checkout is re-read while a diff or step is open, so **Open L…** can outlive a commit or an edit by up to the poll interval (`POLL_MS`, `frontend/src/state/live.ts`).
   - A file deleted or renamed after the shown commit still has a link; the editor reports it as not found.

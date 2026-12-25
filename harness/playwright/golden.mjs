@@ -2038,13 +2038,13 @@ try {
 
   // 27. "Open L…" editor links on every hunk, with a stub cc bridge: exact where the checkout holds the code shown (the syntax
   // review), "near" where it does not (the range review's HEAD has moved), on expanded, collapsed, binary and guided hunks,
-  // none on a deleted file or without the bridge. Desktop, phone and narrow phone, light and dark. The href and layout only:
+  // none on a deleted file or without the bridge. Desktop, tablet (side pane open), phone and narrow phone, light and dark. The href and layout only:
   // cc's bridge, which handles the click, is stubbed.
   // Earlier steps refresh the range review, so move its checkout's HEAD past it here. The same commit deletes a file, and a
   // review of that commit holds the deleted file (the range review has none: its b.js reads as renamed to c.js).
   world.commit('feature', { 'wide.js': null }, 'delete wide.js');
   const deletion = (await world.call('POST', 'reviews', { project: 'app', worktree: 'feature', kind: 'commit', title: 'Deletion' })).review.id;
-  for (const [vp, name] of [[{ width: 1280, height: 800 }, 'desktop'], [{ width: 390, height: 844 }, 'phone'], [{ width: 320, height: 720 }, 'narrow']]) {
+  for (const [vp, name] of [[{ width: 1280, height: 800 }, 'desktop'], [{ width: 768, height: 900 }, 'tablet'], [{ width: 390, height: 844 }, 'phone'], [{ width: 320, height: 720 }, 'narrow']]) {
     await withPage(async (page) => {
       const errors = watchErrors(page);
       const shot = shotter(page);
@@ -2141,6 +2141,7 @@ try {
         await page.getByRole('link', { name: /^Open L.* of hl\.ts in editor$/ }).first().waitFor();
         const plain = await read();
         fits(plain, `syntax ${tag}`);
+        if (name === 'tablet') assert.ok((await page.getByRole('grid').boundingBox()).width < 500, 'the side pane is open beside the diff');
         exact(plain, `syntax ${tag}`);
         assert.ok(plain.every((l) => l.query.project === 'app' && l.query.worktree === 'syntax' && l.query.path === 'hl.ts'));
         await shot(`27-editor-exact-${tag}`);
@@ -2198,6 +2199,7 @@ try {
         fits(await read(), `guided ${tag}`);
         await shot(`27-editor-guided-${tag}`);
         await hitAreas(`guided ${tag}`);
+        await collapsedKeepsItsText(`guided ${tag}`);
       }
       assert.deepEqual(errors, []);
     }, { headless: true, viewport: vp });

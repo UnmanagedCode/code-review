@@ -190,8 +190,10 @@ r=$(pwd -P) || exit 3
 GIT_INDEX_FILE=$d/index; export GIT_INDEX_FILE
 : > "$d/meta" && : > "$d/tracked" && : > "$d/untracked" && : > "$d/pre" || exit 6
 size() { l=$(ls -ldn -- "./$1" 2>/dev/null) || return 1; s=$(printf '%s\\n' "$l" | awk 'NR==1{print $5}'); case $s in ''|*[!0-9]*) s=0 ;; esac; }
-# Whether $1 is a file or symlink of this checkout: reached through no symlinked directory and no nested repository.
+# Whether $1 is a file or symlink of this checkout: a relative path with no \`.\`, \`..\` or \`.git\` component (a HEAD tree
+# can name any), reached through no symlinked directory and no nested repository. The first test reads no disk.
 ondisk() {
+  case /$1/ in //*|*/./*|*/../*|*/.[gG][iI][tT]/*) return 1 ;; esac
   [ -f "./$1" ] || [ -L "./$1" ] || return 1
   q=$1
   while case $q in */*) true ;; *) false ;; esac; do q=\${q%/*}; [ ! -L "./$q" ] && [ ! -e "./$q/.git" ] || return 1; done
@@ -204,7 +206,7 @@ blob() {
   l*) mode=120000; lt=$(readlink -- "./$1" && echo .) || return 1; lt=\${lt%.}; lt=\${lt%?}
       sha=$(printf '%s' "$lt" | ${GIT} hash-object -w --stdin 2>/dev/null) ;;
   -*) mode=100644; [ "$fm" = true ] && case $l in ???[xs]*) mode=100755 ;; esac
-      sha=$(${GIT} hash-object -w -- "$1" 2>/dev/null) ;;
+      sha=$(${GIT} hash-object -w --path="$1" -- "./$1" 2>/dev/null) ;;
   *) return 1 ;;
   esac
 }

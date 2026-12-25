@@ -1,5 +1,5 @@
 // Layout checks that need a real engine (happy-dom has no layout): the review pane's tabs stay inside their row, a
-// dialog's footer and Close stay usable, a long thread place stays inside its card, a jumped-to card ends up centred,
+// dialog's footer, focus and Close stay usable, a long thread place stays inside its card, a jumped-to card ends up centred,
 // and the success badge is readable. Own seeded world.
 // Run: node harness/playwright/layout.mjs   (needs `npm install` first, for frontend/dist)
 import assert from 'node:assert/strict';
@@ -16,7 +16,7 @@ mkdirSync(outDir, { recursive: true });
 const HOST_URLS = /pluginBridge\.js|pluginTheme\.css/;
 
 const world = await seed();
-const { range, guided } = world.ids;
+const { range, guided, uncommitted } = world.ids;
 const q = (o) => `${world.url}/?${new URLSearchParams({ project: 'app', worktree: 'feature', ...o })}`;
 
 function watchErrors(page) {
@@ -109,46 +109,124 @@ async function assertDialog(page) {
   assert.ok(apart, 'Close is clear of the title');
 }
 
-// A stub cc bridge whose sends fail, which is what opens the delivery dialog.
-const FAILING_BRIDGE = () => {
-  window.ccBridge = { session: undefined, onSession: () => () => {}, openSession: async () => ({ ok: true }), sendPrompt: async () => ({ ok: false, code: 'SESSION_NOT_READY' }), setChip: async () => ({ ok: true }) };
-};
+/** Where the focused control sits against the dialog's visible top and its footer; null once it is clear of both. */
+const hiddenFocus = (page) => page.evaluate(() => {
+  const RING = 2;
+  const el = document.activeElement;
+  const dialog = el?.closest('[role=dialog]');
+  if (!dialog) return 'focus is outside the dialog';
+  const footer = dialog.querySelector('[data-slot=dialog-footer]');
+  if (el === dialog || footer.contains(el)) return null;
+  const [r, d, f] = [el, dialog, footer].map((n) => n.getBoundingClientRect());
+  const top = Math.max(0, d.top + dialog.clientTop);
+  const fits = r.height + 2 * RING <= f.top - top;
+  // A control taller than the free space shows its top part.
+  const lowest = fits ? r.bottom + RING : r.top + Math.min(24, r.height);
+  if (r.top - RING >= top - 0.5 && lowest <= f.top + 0.5) return null;
+  const name = el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.textContent.trim() || el.tagName;
+  return `"${name.slice(0, 30)}" at y ${Math.round(r.top)}..${Math.round(r.bottom)}, visible ${Math.round(top)}..${Math.round(f.top)}`;
+});
 
-// B. Every dialog footer button is in view, Close is large enough and clear of the title, nothing overflows sideways.
+/** The focused control is clear on open, and after every Tab and Shift+Tab of a full lap each way. */
+async function assertFocusClear(page) {
+  const bad = new Set();
+  const note = async (how) => { const at = await hiddenFocus(page); if (at) bad.add(`${how}: ${at}`); };
+  await note('on open');
+  const lap = await page.getByRole('dialog').evaluate((d) => d.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]').length + 1);
+  for (const key of ['Tab', 'Shift+Tab']) {
+    for (let i = 0; i < lap; i++) {
+      await page.keyboard.press(key);
+      await note(key);
+    }
+  }
+  assert.deepEqual([...bad], []);
+}
+
+/** A stub cc bridge whose sends fail or never answer, which is what opens the delivery dialog; null is standalone. */
+const stubBridge = (page, sends) => page.evaluate((kind) => {
+  const sendPrompt = kind === 'fails' ? async () => ({ ok: false, code: 'SESSION_NOT_READY' }) : () => new Promise(() => {});
+  window.ccBridge = { session: undefined, onSession: () => () => {}, openSession: async () => ({ ok: true }), sendPrompt, setChip: async () => ({ ok: true }) };
+  if (kind === 'silent') {
+    // The send deadline is shortened rather than waited out.
+    const later = window.setTimeout.bind(window);
+    window.setTimeout = (fn, ms, ...rest) => later(fn, ms === 25_000 ? 100 : ms, ...rest);
+  }
+}, sends);
+
+// B. Every dialog footer button is in view, the focused control is clear of the footer, Close is large enough and clear
+// of the title, nothing overflows sideways.
 async function dialogs(page) {
   world.session('s-long', { worktree: 'feature', title: 'A very long session title that goes on and on and on forever' });
-  await world.call('PATCH', `reviews/${range}`, { recipient: 's-long' });
-  const submit = () => page.getByRole('button', { name: 'Submit round' }).click();
+  for (const id of [range, uncommitted]) await world.call('PATCH', `reviews/${id}`, { recipient: 's-long' });
+  // Openers are clicked through the DOM: the dialog opens at the size under test, where an opener can be out of sight.
+  const press = async (name) => {
+    const button = page.getByRole('button', { name });
+    await button.waitFor();
+    await button.dispatchEvent('click');
+  };
   const recap = () => page.getByRole('list', { name: 'What this round sends' }).waitFor();
+  const submit = async () => { await press('Submit round'); await recap(); };
+  const deliver = async (sends, button, outcome) => {
+    if (sends) await stubBridge(page, sends);
+    await submit();
+    await press(button);
+    await page.getByRole('dialog').getByText(outcome).waitFor();
+  };
   const DIALOGS = {
     'new-review': [q({}), async () => {
-      await page.getByRole('button', { name: 'New review' }).click();
+      await press('New review');
       await page.getByRole('radiogroup', { name: 'What to review' }).waitFor();
     }],
-    recap: [q({ review: range }), async () => { await submit(); await recap(); }],
-    recipient: [q({ review: range }), async () => { await page.getByRole('button', { name: /^Recipient:/ }).click(); }],
-    'failed-send': [q({ review: range }), async () => {
-      await submit();
-      await recap();
-      await page.getByRole('button', { name: /^Send to/ }).click();
-      await page.getByText(/busy or switching models/).waitFor();
+    // With a bridge, so the footer carries the long "Send to" button.
+    recap: [q({ review: range }), async () => { await stubBridge(page, 'fails'); await submit(); }],
+    'recap-uncommitted': [q({ review: uncommitted }), async () => { await press('Request review'); await recap(); }],
+    recipient: [q({ review: range }), async () => {
+      await press(/^Recipient:/);
+      await page.getByRole('dialog').getByLabel('Session').waitFor();
     }],
+    'failed-send': [q({ review: range }), () => deliver('fails', /^Send to/, /busy or switching models/)],
+    'manual-send': [q({ review: range }), () => deliver(null, 'Compose prompt', /No cc connection here/)],
+    'timed-out-send': [q({ review: range }), () => deliver('silent', /^Send to/, /didn’t answer/)],
   };
   for (const [w, h] of MAIN_SIZES) {
     for (const [name, [url, openDialog]] of Object.entries(DIALOGS)) {
       await check(`B ${name} ${w}x${h}`, async () => {
-        // Opened at a tall height so the opener is reachable, then measured at the height under test.
-        await page.setViewportSize({ width: w, height: 844 });
+        await page.setViewportSize({ width: w, height: h });
         await page.goto(url);
         await openDialog();
-        await page.setViewportSize({ width: w, height: h });
         await page.waitForTimeout(250); // the dialog's enter animation
         await shot(page, `dialog-${name}-${w}x${h}`);
+        await check(`B focus ${name} ${w}x${h}`, () => assertFocusClear(page));
         await assertDialog(page);
       });
     }
   }
-  await world.call('PATCH', `reviews/${range}`, { recipient: 's-author' });
+  // Focus that needs no help leaves the scroll alone: a click on the visible part of a control the footer overlaps, and
+  // a control already clear.
+  await check('B no needless scroll', async () => {
+    await page.setViewportSize({ width: 390, height: 260 });
+    await page.goto(DIALOGS.recap[0]);
+    await DIALOGS.recap[1]();
+    await page.waitForTimeout(250);
+    const dialog = page.getByRole('dialog');
+    const note = page.getByLabel('Overall note');
+    const at = await note.evaluate((el) => {
+      const d = el.closest('[role=dialog]');
+      const footer = () => d.querySelector('[data-slot=dialog-footer]').getBoundingClientRect().top;
+      d.scrollTop += el.getBoundingClientRect().top - (footer() - 12);
+      return { x: el.getBoundingClientRect().left + 20, y: footer() - 6, scroll: d.scrollTop };
+    });
+    await page.mouse.click(at.x, at.y);
+    assert.ok(await note.evaluate((el) => el === document.activeElement), 'the click reached the note');
+    assert.equal(await dialog.evaluate((d) => d.scrollTop), at.scroll, 'a click scrolled the dialog');
+    const clear = await dialog.evaluate((d) => {
+      d.scrollTop = 0;
+      d.querySelector(':scope > button').focus({ preventScroll: true });
+      return d.scrollTop;
+    });
+    assert.equal(clear, 0, 'focusing a clear control scrolled the dialog');
+  });
+  for (const id of [range, uncommitted]) await world.call('PATCH', `reviews/${id}`, { recipient: 's-author' });
 }
 
 // C. A long thread place stays inside its card, and the thread list does not scroll sideways.
@@ -242,7 +320,7 @@ try {
     await tabs(page);
     await contrast(page);
   });
-  await run(dialogs, FAILING_BRIDGE);
+  await run(dialogs);
   await run(place);
   await landing();
   assert.equal(failures, 0, `${failures} layout check(s) failed`);

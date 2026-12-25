@@ -1,6 +1,6 @@
 /** The side pane (left column of every wide layout): its default, bounds, and the diff width it always leaves while room allows. */
 export const PANE_DEFAULT_PX = 384; // w-96
-export const PANE_MIN_PX = 288; // 18rem: the pane's tab list and a thread card's action row fit
+export const PANE_MIN_PX = 288; // 18rem: a thread card's action row fits; the pane's tabs may wrap
 export const PANE_MAX_PX = 640; // 40rem
 export const DIFF_MIN_PX = 384; // 24rem
 export const KEY_STEP_PX = 16;

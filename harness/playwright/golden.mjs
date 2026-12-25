@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { textContrast } from './contrast.mjs';
 import { BROWSER } from './resolve.mjs';
 import { threadLink } from '../../src/links.js';
 import { overviewStates, seed } from './seed.mjs';
@@ -1331,16 +1332,6 @@ try {
     // The two unknown names answer 404 from the lookup, by design.
     assert.deepEqual(errors.filter((e) => !/^404 .*\/api\/checkout\/lookup\?/.test(e)), []);
   }, { headless: true, viewport: { width: 1280, height: 800 } });
-
-  const textContrast = (locator) => locator.first().evaluate((el) => {
-    const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
-    const paint = (colors) => { ctx.clearRect(0, 0, 1, 1); for (const c of colors) { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); } return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)]; };
-    const lum = (rgb) => { const [r, g, b] = rgb.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-    const layers = [];
-    for (let n = el; n; n = n.parentElement) { const bg = getComputedStyle(n).backgroundColor; if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') layers.unshift(bg); }
-    const [a, b] = [lum(paint([...layers, getComputedStyle(el).color])), lum(paint(layers))];
-    return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100;
-  });
 
   // 17: the inbox, with a stub cc bridge. From an open review, Inbox → the main checkout's row opens that review in its own
   // checkout; a session switch while it is open leaves it open; Back returns to the inbox. A destroyed worktree's row says

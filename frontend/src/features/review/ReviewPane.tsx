@@ -86,7 +86,7 @@ export function ReviewPane() {
         <ScopeIndicator onShowHistory={hasHistory ? () => { choose('history'); historyTab.current?.focus(); } : undefined} />
       </div>
       <Tabs value={tab} onValueChange={choose} className="min-h-0 flex-1 gap-0">
-        <TabsList aria-label="Review pane" className="mx-3 mt-2 mb-1 w-auto">
+        <TabsList aria-label="Review pane" className="mx-3 mt-2 mb-1 h-auto w-auto flex-wrap *:h-8">
           <TabsTrigger value="files">Files</TabsTrigger>
           {hasGuide && <TabsTrigger value="guided">Guided</TabsTrigger>}
           <TabsTrigger value="threads">Threads <ThreadsBadge /></TabsTrigger>

@@ -54,7 +54,7 @@ export function ignoreWhitespace(hunks: Hunk[]): Hunk[] {
     if (h.kind !== 'text') return h;
     const lines: DiffLine[] = [];
     let run: DiffLine[] = [];
-    const flush = () => { lines.push(...foldRun(run)); run = []; };
+    const flush = () => { for (const l of foldRun(run)) lines.push(l); run = []; };
     for (const l of h.lines) {
       if (l.t === 'ctx') { flush(); lines.push(l); } else run.push(l);
     }

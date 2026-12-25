@@ -45,7 +45,7 @@ export function ThreadRow({ row, guide, now = Date.now() }: { row: ThreadRowMode
       className="flex w-full min-w-0 flex-col gap-0.5 rounded-md border bg-card px-2.5 py-1.5 text-left text-card-foreground hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
       onClick={open}
     >
-      <span className="flex min-w-0 items-center gap-1.5">
+      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
         {row.state ? <ThreadStateChip state={row.state} /> : <Badge variant="secondary">{label}</Badge>}
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{place}</span>
         <KindBadge kind={row.kind} severity={row.severity} />

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
+import { SUCCESS_TEXT } from '@/components/tone';
 import { cn } from '@/lib/utils';
 
 const badgeVariants = cva(
@@ -10,7 +11,7 @@ const badgeVariants = cva(
         default: 'border-transparent bg-primary text-primary-foreground',
         secondary: 'border-transparent bg-secondary text-secondary-foreground',
         outline: 'text-foreground',
-        success: 'border-transparent bg-success/15 text-success',
+        success: `border-transparent bg-success/15 ${SUCCESS_TEXT}`,
         warning: 'border-transparent bg-warning/15 text-foreground',
         info: 'border-transparent bg-info/15 text-info',
         plan: 'border-transparent bg-plan/15 text-plan',

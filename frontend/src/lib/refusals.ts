@@ -8,6 +8,7 @@ const BACKEND: Record<string, string> = {
   GIT_TIMEOUT: 'Git on the project’s system took too long to answer',
   GIT_UNAVAILABLE: 'Git can’t run on the project’s system',
   TEMP_UNUSABLE: 'The project’s system has no usable temp directory (check TMPDIR there)',
+  INDEX_UNREADABLE: 'Git can’t read this checkout’s index (it is damaged or not a regular file)',
   CHECKOUT_GONE: 'The checkout was removed; the review stays readable but can’t refresh',
   BASE_REQUIRED: 'Pick a base to review against',
   BAD_REF: 'That is not a valid git ref',

@@ -579,14 +579,46 @@ test('a TMPDIR containing a newline or a carriage return is refused TEMP_UNUSABL
   }
 });
 
+test('a symlinked index is refused INDEX_UNREADABLE, never followed into the private dir', async () => {
+  // Invariant: SCAN copies only a regular index file; a symlinked one is refused and no private dir is left.
+  const r = repo();
+  r.commit({ 'a.txt': 'a\n' });
+  const index = path.join(r.dir, '.git', 'index');
+  const elsewhere = path.join(path.dirname(r.dir), 'index-elsewhere');
+  fs.renameSync(index, elsewhere);
+  fs.symlinkSync(elsewhere, index);
+  const tmp = pinTmp();
+  const res = await attempt(() => snapOf(r, 'uncommitted'));
+  assert.equal(res.code, 'INDEX_UNREADABLE');
+  assert.equal(res.reason.includes(tmp), false);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+});
+
+test('a FIFO index is refused INDEX_UNREADABLE without being opened', async () => {
+  // Invariant: SCAN opens no index that is not a regular file, so a FIFO there cannot stall a read until the exec timeout.
+  const r = repo();
+  r.commit({ 'a.txt': 'a\n' });
+  const index = path.join(r.dir, '.git', 'index');
+  fs.rmSync(index);
+  execFileSync('mkfifo', [index]);
+  const tmp = pinTmp();
+  const prev = process.env.CODE_REVIEW_GIT_TIMEOUT_MS;
+  process.env.CODE_REVIEW_GIT_TIMEOUT_MS = '2000';
+  try {
+    assert.equal((await attempt(() => snapOf(r, 'uncommitted'))).code, 'INDEX_UNREADABLE');
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  } finally {
+    if (prev === undefined) delete process.env.CODE_REVIEW_GIT_TIMEOUT_MS; else process.env.CODE_REVIEW_GIT_TIMEOUT_MS = prev;
+    // A process still blocked opening the FIFO for reading gets a writer, then EOF; ENXIO: none is.
+    try { fs.closeSync(fs.openSync(index, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK)); } catch (e) { if (e.code !== 'ENXIO') throw e; }
+  }
+});
+
 test('a failure after the private dir is made (the index cannot be copied) removes it and refuses TEMP_UNUSABLE', async () => {
   const r = repo();
   r.commit({ 'a.txt': 'a\n' });
-  // An index that exists but is a directory: `cp` refuses it, deterministically and whatever the user's privileges.
-  const index = path.join(r.dir, '.git', 'index');
-  fs.rmSync(index);
-  fs.mkdirSync(index);
   const tmp = pinTmp();
+  failing('cp', tmp);
   const res = await attempt(() => buildSnapshot({ kind: 'uncommitted', checkout: localPlace(r.dir) }));
   assert.equal(res.code, 'TEMP_UNUSABLE');
   assert.match(res.reason, /copying the index failed/);
@@ -790,18 +822,18 @@ test('a scan that succeeded but whose output cannot be read leaves no private di
   }
 });
 
-/** Puts a failing `rm` first on the target's PATH, so a script's trap (and any argv `rm`) cannot remove the private dir. */
-const failingRm = (tmpdir) => {
+/** Puts a failing `tool` first on the target's PATH (`rm`: neither a script's trap nor an argv `rm` can remove the private dir). */
+const failing = (tool, tmpdir) => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-bin-'));
   repos.push({ cleanup: () => fs.rmSync(bin, { recursive: true, force: true }) });
-  fs.writeFileSync(path.join(bin, 'rm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, tool), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   cc.state.execEnv = { TMPDIR: tmpdir, PATH: `${bin}:${process.env.PATH}` };
 };
 
 test('a private dir a script\'s cleanup cannot remove is warned, naming it; a successful snapshot is still answered and a refusal keeps its code', async (t) => {
   // Invariant: FINISH's trap failing after success exits DIR_LEFT, which warns and keeps the result; SCAN's or FINISH's trap failing after a failure keeps the failure's code; every left dir is warned by name.
   const tmp = pinTmp();
-  failingRm(tmp);
+  failing('rm', tmp);
   const warn = t.mock.method(console, 'warn', () => {});
   const ok = repo();
   ok.commit({ 'a.txt': 'a\n' });

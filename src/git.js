@@ -117,6 +117,8 @@ const PATH_MISSING = 10;
 const DIR_LEFT = 11;
 // What a trap prints on stderr when it cannot remove its private dir.
 const LEFT_MARK = 'code-review: private index dir left behind';
+// Exit code of a script whose index is not a regular file: INDEX_UNREADABLE.
+const INDEX_ODD = 14;
 
 // Every script enters the checkout first; `$1` is its path.
 const CD = 'cd -- "$1" || exit 3; shift';
@@ -155,7 +157,10 @@ d=$t/cr-index-$x
 mkdir -m 700 -- "$d" || exit 5
 trap 'rm -rf -- "$d" || echo "${LEFT_MARK}" >&2' EXIT
 mkdir -p "$d/objects/info" || exit 6
-if [ -e "$i" ]; then { cp -- "$i" "$d/index" && touch -r "$i" "$d/index"; } || exit 6; fi
+if [ -e "$i" ] || [ -L "$i" ]; then
+  { [ -f "$i" ] && [ ! -L "$i" ]; } || exit ${INDEX_ODD}
+  { cp -P -- "$i" "$d/index" && touch -r "$i" "$d/index"; } || exit 6
+fi
 GIT_INDEX_FILE=$d/index; export GIT_INDEX_FILE
 ${GIT} ${DIFF} "$h" > "$d/tracked" || exit 8
 ${GIT} ls-files --others --exclude-standard -z > "$d/others" || exit 8
@@ -268,6 +273,8 @@ const TEMP_TEXT = {
   7: (place) => `TMPDIR on ${place.system} is not an existing absolute directory outside the checkout and its git dir`,
 };
 
+const indexUnreadable = (path) => new Refusal('INDEX_UNREADABLE', `git cannot read the index of ${path} (damaged, not a regular file, or a split index whose shared index file is missing or damaged)`);
+
 /** `count` NUL-terminated byte lengths (or fields) off the front of `buf`: [fields, rest]. */
 function header(buf, count) {
   const fields = [];
@@ -319,7 +326,7 @@ export async function scanWorktree(place, { maxDiffBytes }) {
   let r;
   try {
     r = await call(place, ['sh', '-c', SCAN, 'sh', place.path, id, String(maxDiffBytes), String(cap)], 'sh script',
-      { ok: [0, PATH_MISSING, 5, 6, 7, 9], maxBuffer: cap, bytes: true });
+      { ok: [0, PATH_MISSING, 5, 6, 7, 9, INDEX_ODD], maxBuffer: cap, bytes: true });
   } catch (e) {
     // 3, 4 and 8 end before the dir exists or with the trap removing it; anything else (the exec failed, an unknown
     // exit) leaves the dir's fate unknown, so it is removed by id.
@@ -329,6 +336,7 @@ export async function scanWorktree(place, { maxDiffBytes }) {
   }
   if (r.code !== 0 && r.stderr.includes(LEFT_MARK)) warnLeft(place, `cr-index-${id}`);
   if (r.code === PATH_MISSING) throw new Refusal('CHECKOUT_GONE', `${place.path} no longer exists`);
+  if (r.code === INDEX_ODD) throw indexUnreadable(place.path);
   if (TEMP_TEXT[r.code]) throw new Refusal('TEMP_UNUSABLE', TEMP_TEXT[r.code](place));
   if (r.code === 9) throw new Refusal('DIFF_TOO_LARGE', 'output exceeds the size limit');
   // The script's trap is disarmed once it succeeds: from here the dir is ours, so any failure to read its output removes it.

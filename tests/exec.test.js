@@ -34,7 +34,7 @@ const unsetsLocation = (script) => {
   return first[0] === 'unset' && [...LOCATION_VARS, ...TRACE_VARS].every((v) => first.includes(v));
 };
 
-test('a git call is form B at cwd /, argv form with the fsmonitor, splitIndex, hooksPath and -C prefix, base64, with the base env overlay', async () => {
+test('a git call is form B at cwd /, argv form with the fsmonitor, splitIndex, hooksPath, showSignature and -C prefix, base64, with the base env overlay', async () => {
   const at = repo();
   await git.headOf(at);
   const [b] = cc.state.execCalls;
@@ -47,7 +47,7 @@ test('a git call is form B at cwd /, argv form with the fsmonitor, splitIndex, h
   assert.deepEqual([b.argv[0], b.argv[1], b.argv[3]], ['sh', '-c', 'sh']);
   assert.ok(unsetsLocation(b.argv[2]), b.argv[2]);
   assert.deepEqual(b.argv[2].split('\n').slice(1), ['command -v git >/dev/null 2>&1 || exit 12', 'exec "$@"'], 'checks git can run, then runs it');
-  assert.deepEqual(b.argv.slice(4, 13), ['git', '-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false', '-c', 'core.hooksPath=/dev/null', '-C', r.dir]);
+  assert.deepEqual(b.argv.slice(4, 15), ['git', '-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false', '-c', 'core.hooksPath=/dev/null', '-c', 'log.showSignature=false', '-C', r.dir]);
   assert.deepEqual(b.env, { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' });
   assert.equal(b.maxOutputBytes, git.MAX_DIFF_BYTES);
 });
@@ -66,7 +66,7 @@ test('a script call is sh -c with the checkout as $1 and the base env overlay; s
   for (const b of scripts) {
     assert.deepEqual([b.argv[1], b.argv[3], b.argv[4]], ['-c', 'sh', r.dir]);
     assert.ok(unsetsLocation(b.argv[2]), `every script unsets the git location variables first: ${b.argv[2].slice(0, 60)}`);
-    if (b.argv[2].includes('git ')) assert.ok(b.argv[2].includes('git -c core.fsmonitor=false -c core.splitIndex=false -c core.hooksPath=/dev/null '), 'scripts call git with the same config');
+    if (b.argv[2].includes('git ')) assert.ok(b.argv[2].includes('git -c core.fsmonitor=false -c core.splitIndex=false -c core.hooksPath=/dev/null -c log.showSignature=false '), 'scripts call git with the same config');
     assert.deepEqual(b.env, { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' });
   }
 });

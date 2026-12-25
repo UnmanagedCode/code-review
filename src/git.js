@@ -21,8 +21,9 @@ const BASE_ENV = { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' };
 // the real .git; off, git still reads an existing split index and writes the private one whole.
 // Hooks off on every call: writing the private index (a diff's stat refresh, `update-index`) runs the repo's
 // `post-index-change`; `/dev/null` is no directory, so no hook is found.
+// Signature display off on every call: with log.showSignature=true, `log` runs the repo's `gpg.program`.
 // (A clean/smudge filter named by the reviewed repo's own .gitattributes still runs on working-tree paths.)
-const BASE_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false', '-c', 'core.hooksPath=/dev/null'];
+const BASE_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false', '-c', 'core.hooksPath=/dev/null', '-c', 'log.showSignature=false'];
 // Every script that runs git spells it `${GIT}`, never a bare `git`: `cleanArgv` recognises a git-running script by
 // this string and only then prepends the `command -v git` guard (`NEED_GIT`), which turns a missing git into GIT_UNAVAILABLE.
 const GIT = `git ${BASE_ARGS.join(' ')}`;

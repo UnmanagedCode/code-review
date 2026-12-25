@@ -20,6 +20,7 @@ import { isWhitespaceOnly } from '@/lib/whitespace';
 import { useDiffPrefs } from '@/state/diffPrefs';
 import { useAddToPrompt } from '@/state/addToPrompt';
 import { useDropped } from '@/state/dropped';
+import { useWatchCheckout } from '@/state/editorPlace';
 import { useReviewCtx } from '@/state/reviewContext';
 import { CodeGitFileLink } from '@/features/common/CodeGitLink';
 import { Empty, ErrorState, Loading } from '@/features/common/States';
@@ -32,6 +33,7 @@ import { Composer } from '@/features/threads/Composer';
 import { CitedExcerpt } from './CitedExcerpt';
 import { CompareNote } from './CompareNote';
 import { DiffOptions } from './DiffOptions';
+import { EditorLink } from './EditorLink';
 import { FileVerdict } from './FileVerdict';
 import { GapRow } from './GapRow';
 import { HunkBar } from './HunkBar';
@@ -138,6 +140,7 @@ export function FileDiff({ onBack, extra }: { onBack?: () => void; extra?: React
   const route = useRoute();
   const dropped = useDropped(ctx.id);
   const chip = useAddToPrompt();
+  useWatchCheckout();
   const textFile = !!file && !file.binary && !file.tooLarge;
   const resetKey = `${ctx.id}:${file?.path}`;
   const [limit, setLimit] = useState(CHUNK_ROWS);
@@ -358,7 +361,12 @@ export function FileDiff({ onBack, extra }: { onBack?: () => void; extra?: React
       {!textFile && (
         <div className="flex flex-col gap-2 p-3">
           <p className="text-sm text-muted-foreground">{file.binary ? 'Binary file changed' : 'Too large to diff'}</p>
-          {file.hunks.map((h) => <HunkBar key={h.id} hunk={h} file={file} commentable={false} />)}
+          {file.hunks.map((h) => (
+            <div key={h.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <div className="flex-auto"><HunkBar hunk={h} file={file} commentable={false} /></div>
+              <EditorLink file={file} hunk={h} />
+            </div>
+          ))}
         </div>
       )}
       {textFile && !ctx.readOnly && <CommentHint />}

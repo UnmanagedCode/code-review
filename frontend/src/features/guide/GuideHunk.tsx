@@ -8,6 +8,7 @@ import { onLines, rangeMarks } from '@/lib/ranges';
 import { useRoute } from '@/lib/route';
 import type { DiffFile, DiffLine, Hunk, Side, Thread } from '@/lib/types';
 import type { useCollapse } from '@/features/diff/useCollapse';
+import { EditorLink } from '@/features/diff/EditorLink';
 import { HunkBar } from '@/features/diff/HunkBar';
 import { HunkHeader } from '@/features/diff/HunkHeader';
 import { InlineRow } from '@/features/diff/InlineRow';
@@ -42,7 +43,10 @@ export function GuideHunk({ file, hunk, collapse }: { file: DiffFile; hunk: Hunk
         {open}
         <div className="flex flex-col gap-2 px-3 py-2 font-sans">
           <p className="text-sm text-muted-foreground">{file.binary ? 'Binary file changed' : 'Too large to diff'}</p>
-          <HunkBar hunk={hunk} file={file} commentable={false} />
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="flex-auto"><HunkBar hunk={hunk} file={file} commentable={false} /></div>
+            <EditorLink file={file} hunk={hunk} />
+          </div>
         </div>
       </div>
     );

@@ -2036,6 +2036,182 @@ try {
     }, { headless: true, viewport: vp });
   }
 
+  // 27. "Open L…" editor links on every hunk, with a stub cc bridge: exact where the checkout holds the code shown (the syntax
+  // review), "near" where it does not (the range review's HEAD has moved), on expanded, collapsed, binary and guided hunks,
+  // none on a deleted file or without the bridge. Desktop, tablet (side pane open), phone and narrow phone, light and dark. The href and layout only:
+  // cc's bridge, which handles the click, is stubbed.
+  // Earlier steps refresh the range review, so move its checkout's HEAD past it here. The same commit deletes a file, and a
+  // review of that commit holds the deleted file (the range review has none: its b.js reads as renamed to c.js).
+  world.commit('feature', { 'wide.js': null }, 'delete wide.js');
+  const deletion = (await world.call('POST', 'reviews', { project: 'app', worktree: 'feature', kind: 'commit', title: 'Deletion' })).review.id;
+  for (const [vp, name] of [[{ width: 1280, height: 800 }, 'desktop'], [{ width: 768, height: 900 }, 'tablet'], [{ width: 390, height: 844 }, 'phone'], [{ width: 320, height: 720 }, 'narrow']]) {
+    await withPage(async (page) => {
+      const errors = watchErrors(page);
+      const shot = shotter(page);
+      await page.addInitScript(STUB_BRIDGE);
+      const links = page.getByRole('link', { name: /in editor$/ });
+      const read = () => links.evaluateAll((els) => els.map((a) => {
+        const row = a.parentElement;
+        const before = a.previousElementSibling?.getBoundingClientRect();
+        const r = a.getBoundingClientRect();
+        const header = a.closest('.sticky');
+        return {
+          text: a.textContent, query: Object.fromEntries(new URLSearchParams(a.getAttribute('href').split('?')[1])),
+          inside: r.left >= 0 && r.right <= document.documentElement.clientWidth + 0.5,
+          overflows: [row, header].some((el) => el && el.scrollWidth > el.clientWidth + 1),
+          sharesRow: !!before && r.top < before.bottom && r.bottom > before.top,
+          collapsed: a.previousElementSibling?.getAttribute('aria-expanded') === 'false',
+        };
+      }));
+      const fits = (got, label) => {
+        assert.ok(got.length, `${label}: has links`);
+        for (const l of got) {
+          assert.ok(l.inside, `${label}: "${l.text}" lies inside the viewport`);
+          assert.ok(!l.overflows, `${label}: the row of "${l.text}" has no sideways overflow`);
+          // A phone's collapsed row gives up the link's place before any of its header text.
+          if (name === 'desktop' || (name === 'phone' && !l.collapsed)) assert.ok(l.sharesRow, `${label}: "${l.text}" shares its row`);
+        }
+      };
+      const exact = (got, label) => {
+        for (const l of got) {
+          const m = /^Open L(\d+)(?:–(\d+))?$/.exec(l.text);
+          assert.ok(m, `${label}: "${l.text}" is exact`);
+          assert.deepEqual([l.query.line, l.query.endLine], [m[1], m[2]], label);
+        }
+      };
+      // Every collapsed row: its `@@` text's visible width, how far each badge is clipped, and the row's height.
+      const collapsedRows = () => page.locator('[role=grid] button[aria-expanded=false]').evaluateAll((bs) => bs.map((b) => {
+        const span = b.querySelector('span');
+        const text = document.createRange();
+        text.selectNodeContents(span);
+        return {
+          text: Math.min(span.getBoundingClientRect().width, text.getBoundingClientRect().width),
+          badges: [...b.querySelectorAll('[data-slot=badge]')].map((x) => [x.textContent, Math.max(0, x.getBoundingClientRect().right - b.getBoundingClientRect().right)]),
+          height: b.parentElement.getBoundingClientRect().height,
+        };
+      }));
+      // Without a link the collapsed row is its button alone, so hiding the links measures the row they were added to.
+      const collapsedKeepsItsText = async (label) => {
+        const withLink = await collapsedRows();
+        const hidden = await page.addStyleTag({ content: 'a[aria-label$="in editor"] { display: none !important; }' });
+        const without = await collapsedRows();
+        await hidden.evaluate((el) => el.remove());
+        assert.ok(withLink.length, `${label}: has collapsed rows`);
+        withLink.forEach((row, i) => {
+          assert.ok(row.text >= without[i].text - 0.5, `${label}: visible @@ width ${row.text} >= ${without[i].text}`);
+          row.badges.forEach(([badge, clip], j) => assert.ok(clip <= without[i].badges[j][1] + 0.5, `${label}: the "${badge}" badge is clipped ${clip}px`));
+          if (name === 'desktop') assert.equal(row.height, without[i].height, `${label}: the link makes the row no taller`);
+        });
+      };
+      // Every editor link: at least 24px high, what a tap on its top and bottom edge hits, and clear of every other control.
+      const hitAreas = async (label) => {
+        const n = await links.count();
+        assert.ok(n, `${label}: has links`);
+        for (let i = 0; i < n; i++) {
+          const got = await links.nth(i).evaluate((a) => {
+            a.scrollIntoView({ block: 'center' });
+            const r = a.getBoundingClientRect();
+            const x = r.left + r.width / 2;
+            const grid = a.closest('[role=grid]');
+            const scope = grid ? [grid, grid.previousElementSibling] : [a.parentElement.parentElement];
+            const controls = scope.flatMap((el) => [...(el?.querySelectorAll('a[href], button, [data-cell]') ?? [])]).filter((c) => c !== a);
+            const over = controls.filter((c) => {
+              const o = c.getBoundingClientRect();
+              return Math.min(o.right, r.right) - Math.max(o.left, r.left) > 0.5 && Math.min(o.bottom, r.bottom) - Math.max(o.top, r.top) > 0.5;
+            });
+            return { height: r.height, hit: [r.top + 1, r.bottom - 1].every((y) => document.elementFromPoint(x, y) === a), over: over.map((c) => c.textContent) };
+          });
+          assert.ok(got.height >= 24, `${label}: link ${i} is ${got.height}px high`);
+          assert.ok(got.hit, `${label}: link ${i} is hit at its top and bottom edge`);
+          assert.deepEqual(got.over, [], `${label}: link ${i} overlaps no control`);
+        }
+      };
+      const [, , reindented] = (await world.call('GET', `reviews/${syntax}/diff?file=hl.ts`)).files[0].hunks;
+      const verdict = (v) => world.call('PUT', `reviews/${syntax}/hunks/${reindented.id}/verdict`, { verdict: v });
+      // Accept the range review's first a.js hunk, so one is collapsed.
+      const [first] = (await world.call('GET', `reviews/${range}/diff?file=a.js`)).files[0].hunks;
+      await world.call('PUT', `reviews/${range}/hunks/${first.id}/verdict`, { verdict: 'accepted' });
+
+      for (const scheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: scheme });
+        const tag = `${name}-${scheme}`;
+
+        // Exact, and the same lines with Ignore whitespace on.
+        await page.goto(q({ worktree: 'syntax', review: syntax, file: 'hl.ts' }));
+        await page.getByRole('link', { name: /^Open L.* of hl\.ts in editor$/ }).first().waitFor();
+        const plain = await read();
+        fits(plain, `syntax ${tag}`);
+        if (name === 'tablet') assert.ok((await page.getByRole('grid').boundingBox()).width < 500, 'the side pane is open beside the diff');
+        exact(plain, `syntax ${tag}`);
+        assert.ok(plain.every((l) => l.query.project === 'app' && l.query.worktree === 'syntax' && l.query.path === 'hl.ts'));
+        await shot(`27-editor-exact-${tag}`);
+        await page.getByRole('button', { name: /^Diff options/ }).click();
+        await page.getByRole('menuitemcheckbox', { name: 'Ignore whitespace', exact: true }).click();
+        await page.getByRole('button', { name: /whitespace only$/ }).waitFor();
+        const ignoring = await read();
+        fits(ignoring, `syntax ignore-ws ${tag}`);
+        assert.deepEqual(ignoring.map((l) => l.query), plain.map((l) => l.query), 'Ignore whitespace moves no link');
+        await page.getByRole('button', { name: /whitespace only$/ }).scrollIntoViewIfNeeded();
+        await shot(`27-editor-ignore-whitespace-${tag}`);
+        await collapsedKeepsItsText(`whitespace only ${tag}`);
+        await hitAreas(`whitespace only ${tag}`);
+        // The same hunk accepted too: its collapsed row carries both badges.
+        await verdict('accepted');
+        await page.reload();
+        await page.getByRole('button', { name: /whitespace only accepted$/ }).waitFor();
+        await collapsedKeepsItsText(`both badges ${tag}`);
+        await hitAreas(`both badges ${tag}`);
+        await page.getByRole('button', { name: /whitespace only accepted$/ }).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        await shot(`27-editor-both-badges-${tag}`);
+        await verdict('pending');
+        await page.getByRole('button', { name: /^Diff options/ }).click();
+        await page.getByRole('menuitemcheckbox', { name: 'Ignore whitespace', exact: true }).click();
+
+        // Near: only the start line, on expanded and collapsed hunks.
+        await page.goto(q({ review: range, file: 'a.js' }));
+        await page.getByRole('button', { name: ACCEPTED_SUMMARY }).first().waitFor();
+        await page.getByRole('link', { name: /^Open near L\d+ of a\.js in editor$/ }).first().waitFor();
+        const near = await read();
+        fits(near, `range ${tag}`);
+        assert.equal(near.length, await page.locator('[data-hunk-id]').count(), 'every hunk has a link');
+        assert.ok(near.every((l) => /^Open near L\d+$/.test(l.text) && l.query.line && !('endLine' in l.query)), `near ${tag}`);
+        await shot(`27-editor-near-${tag}`);
+        await collapsedKeepsItsText(`accepted ${tag}`);
+        await hitAreas(`near ${tag}`);
+
+        await page.goto(q({ review: range, file: 'logo.bin' }));
+        const binary = page.getByRole('link', { name: 'Open logo.bin in editor' });
+        await binary.waitFor();
+        assert.equal(await binary.textContent(), 'Open in editor');
+        assert.ok((await read()).every((l) => l.inside && !l.overflows && !('line' in l.query)), `binary ${tag}`);
+        await shot(`27-editor-binary-${tag}`);
+        await hitAreas(`binary ${tag}`);
+        const control = await page.getByRole('group', { name: 'Hunk verdict' }).boundingBox();
+        const link = await binary.boundingBox();
+        assert.ok(link.y >= control.y + control.height || link.x >= control.x + control.width + 4, `binary ${tag}: the link is clear of the verdict control`);
+
+        await page.goto(q({ review: deletion, file: 'wide.js' }));
+        await page.getByRole('grid').waitFor();
+        assert.equal(await links.count(), 0, 'a deleted file has no link');
+
+        await page.goto(q({ worktree: 'guided', review: guided, view: 'guided', step: 'g1' }));
+        await links.first().waitFor();
+        fits(await read(), `guided ${tag}`);
+        await shot(`27-editor-guided-${tag}`);
+        await hitAreas(`guided ${tag}`);
+        await collapsedKeepsItsText(`guided ${tag}`);
+      }
+      assert.deepEqual(errors, []);
+    }, { headless: true, viewport: vp });
+  }
+  await withPage(async (page) => {
+    const errors = watchErrors(page);
+    await page.goto(q({ worktree: 'syntax', review: syntax, file: 'hl.ts' }));
+    await page.getByRole('grid').locator('[data-token]').first().waitFor();
+    assert.equal(await page.getByRole('link', { name: /in editor$/ }).count(), 0, 'no editor link without cc');
+    assert.deepEqual(errors, []);
+  }, { headless: true, viewport: { width: 1280, height: 800 } });
+
   console.log('golden path ok');
 } finally {
   await world.close();

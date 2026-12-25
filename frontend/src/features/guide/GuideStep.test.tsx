@@ -1,10 +1,12 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { expect, test, vi } from 'vitest';
 import { parseRoute } from '@/lib/route';
 import { forgetCleared } from '@/state/clearedGroups';
-import { groupAnchor, linesAnchor, refusal, review, thread } from '@/test/fixtures';
+import { POLL_MS } from '@/state/live';
+import { installBridge } from '@/test/fakeBridge';
+import { diffFile, groupAnchor, linesAnchor, refusal, review, thread } from '@/test/fixtures';
 import { expandFile, GuideHarness, guideNet, headerOf, sampleGuide } from '@/test/guideWorld';
 import { GuideStepView } from './GuideStepView';
 
@@ -236,4 +238,46 @@ test('Comment on hunk inside a step posts a hunk anchor, and the new thread rend
   await waitFor(() => expect(net.calls.find((c) => c.method === 'POST')?.body).toEqual({ anchor: { kind: 'hunk', hunkId: 'h2' }, kind: 'comment', body: 'on the hunk' }));
   const grid = screen.getByRole('grid', { name: /Changes in a\.ts/ });
   expect(await within(grid).findByText('on the hunk')).toBeTruthy();
+});
+
+const CHECKOUT = { checkout: { project: 'app', worktree: 'feature', path: '/work/app', branch: 'feature', headSha: 'a'.repeat(40), dirty: false, exists: true } };
+
+test('each text hunk of a step has its own editor link, beside Open in file', async () => {
+  // Invariant: inside cc every hunk of a step opens its own file in the editor, and the in-app jump stays.
+  at('&step=g1');
+  installBridge();
+  guideNet({}, { 'GET api/checkout': CHECKOUT });
+  mount();
+  await loaded('a.ts', 'b.ts');
+  for (const [path, id] of [['a.ts', 'h1'], ['b.ts', 'h3']]) {
+    const region = within(screen.getByRole('region', { name: path }));
+    expect(await region.findByRole('link', { name: `Open L3 of ${path} in editor` })).toBeTruthy();
+    expect(region.getByRole('link', { name: `Open ${path} at ${headerOf(id)}` })).toBeTruthy();
+  }
+});
+
+test('a hunk of a step with no text has an editor link too', async () => {
+  // Invariant: a binary file's hunk in a step opens the file.
+  at('&step=g2');
+  installBridge();
+  guideNet({}, {
+    'GET api/checkout': CHECKOUT,
+    'GET api/reviews/r-1/diff': { review: review(), files: [diffFile({ path: 'a.ts', sig: 'sa', binary: true, hunks: [{ id: 'h2', kind: 'file', lines: [], verdict: 'pending' }] })] },
+  });
+  mount();
+  await expandFile('a.ts');
+  expect(await screen.findByRole('link', { name: 'Open a.ts in editor' })).toBeTruthy();
+});
+
+test('a step keeps polling the checkout behind its editor links', async () => {
+  // Invariant: a step's exact links are re-checked while it is open.
+  vi.useFakeTimers({ now: 1_000_000 });
+  at('&step=g1');
+  installBridge();
+  const net = guideNet({}, { 'GET api/checkout': CHECKOUT });
+  mount();
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  const before = net.count('GET api/checkout');
+  await act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+  expect(net.count('GET api/checkout')).toBe(before + 1);
 });

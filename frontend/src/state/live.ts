@@ -5,9 +5,10 @@ export const POLL_MS = 15_000;
 export const REFOCUS_MIN_MS = 5_000;
 
 /**
- * Keeps an uncommitted review current: `reload` on window focus or the page showing (one request for both: they share a
- * gate of REFOCUS_MIN_MS since the last kick or load) and POLL_MS after the last load while visible. The timer is cleared
- * while hidden. `loadedAt` is the resource's last load, so a load caused by an event pushes the next poll back.
+ * Keeps data that no event announces current (an uncommitted review, the checkout behind editor links): `reload` on window
+ * focus or the page showing (one request for both: they share a gate of REFOCUS_MIN_MS since the last kick or load) and
+ * POLL_MS after the last load while visible. The timer is cleared while hidden. `loadedAt` is the resource's last load, so
+ * a load caused by an event pushes the next poll back.
  */
 export function usePolling(reload: () => void, enabled: boolean, loadedAt: number): void {
   const reloadRef = useRef(reload);

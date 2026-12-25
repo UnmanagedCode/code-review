@@ -71,6 +71,12 @@ test('a run over WS_MAX_CELLS is left as it is', () => {
   expect(ignoreWhitespace([big])[0]).toBe(big);
 });
 
+test('a change run of any length folds without failing', () => {
+  // Invariant: the whitespace fold handles a run of any length.
+  const big = hunk({ lines: Array.from({ length: 300_000 }, (_, i) => L('add', null, i + 1, 'x')) });
+  expect(ignoreWhitespace([big])[0]).toBe(big);
+});
+
 test('collapseRows still drops exactly a transformed hunk\'s lines', () => {
   // Invariant: a hunk row carries its transformed lines, so collapsing removes exactly those and keeps what follows.
   const shown = ignoreWhitespace([mixed, hunk({ id: 'h2', oldStart: 10, oldLines: 4, newStart: 11, newLines: 4, lines: [L('ctx', 10, 11, 'p'), L('del', 11, null, 'q'), L('add', null, 12, 'r'), L('ctx', 12, 13, 's')] })]);

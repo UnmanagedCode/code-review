@@ -241,9 +241,10 @@ for a; do p=\${a#?}
       if [ "$e" -ge 126 ]; then echo L >> "$d/meta"; continue; fi
       f=\${f%.}; f=\${f%?}
       if [ "$e" -ne 0 ] || ! case $f in "$r"/*) true ;; *) false ;; esac || [ ! -f "$f" ]; then echo - >> "$d/meta"; continue; fi
-      cat -- "$f" > "$d/one" || { echo L >> "$d/meta"; continue; } ;;
+      head -c "$((max + 1))" -- "$f" > "$d/one" || { echo L >> "$d/meta"; continue; } ;;
   o*) k=$(${GIT} cat-file -t "$h:$p" 2>/dev/null) || { echo - >> "$d/meta"; continue; }
       [ "$k" = blob ] || { echo L >> "$d/meta"; continue; }
+      s=$(${GIT} cat-file -s "$h:$p" 2>/dev/null) && [ "$s" -le "$max" ] || { echo L >> "$d/meta"; continue; }
       ${GIT} cat-file blob "$h:$p" > "$d/one" || { echo L >> "$d/meta"; continue; } ;;
   esac
   s=$(($(wc -c < "$d/one")))

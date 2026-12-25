@@ -377,6 +377,29 @@ test('250 untracked files cost two exec calls in all, and parse the same as one 
   assert.deepEqual(snap.files, parseDiff(perFile));
 });
 
+test('a prefetched file over the size cap is never copied whole into the private dir, on either side, and lines() still returns all of it', async () => {
+  // Invariant: the finishing call writes at most cap + 1 bytes of a prefetched file to the target's disk; over the cap it is read lazily.
+  const r = repo();
+  const body = lines(20000, 'long-line-');
+  r.commit({ 'big.txt': body });
+  r.write('big.txt', `${body}more\n`);
+  const tmp = pinTmp();
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-bin-'));
+  repos.push({ cleanup: () => fs.rmSync(bin, { recursive: true, force: true }) });
+  const real = execFileSync('sh', ['-c', 'command -v wc'], { encoding: 'utf8' }).trim();
+  const log = path.join(bin, 'sizes');
+  // Every size the scripts measure, the copy of a prefetched file among them.
+  fs.writeFileSync(path.join(bin, 'wc'), `#!/bin/sh\nn=$('${real}' "$@") || exit\necho "$n" >> '${log}'\necho "$n"\n`, { mode: 0o755 });
+  cc.state.execEnv = { TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}` };
+  const snap = await buildSnapshot({
+    kind: 'uncommitted', checkout: localPlace(r.dir), limits: { maxFileBytes: 1000 },
+    prefetch: [{ side: 'old', file: 'big.txt' }, { side: 'new', file: 'big.txt' }],
+  });
+  const measured = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(Number);
+  assert.equal(Math.max(...measured), 1001, `measured ${measured}`);
+  assert.deepEqual([(await snap.lines('old', 'big.txt')).length, (await snap.lines('new', 'big.txt')).length], [20000, 20001]);
+});
+
 test('commitLog lists newest first and flags merge commits', async () => {
   const r = repo();
   const c1 = r.commit({ 'a.txt': 'a\n' });

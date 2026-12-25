@@ -5,6 +5,8 @@ import { Refusal } from './refusals.js';
 export const MAX_DIFF_BYTES = 64 * 1024 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_UNTRACKED_FILES = 500;
+/** Paths restaged without being listed untracked (ignored `rm --cached` paths): each costs git processes. */
+export const MAX_UNLISTED_RESTAGE = 200;
 
 // Pinned so user git config (external diff, textconv, prefixes, relative paths) cannot change the parsed shape.
 export const DIFF_FLAGS = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--full-index', '-M', '--src-prefix=a/', '--dst-prefix=b/', '-U3'];
@@ -174,9 +176,10 @@ cat -- "$d/tracked" "$d/others"`;
 
 // Second and last call; removes the private dir however it ends. $1 the checkout, $2 the dir, $3 the C-quoted objects
 // path (alternates entry, written only when restaging), $4 head, $5 the file size cap, $6 the untracked budget, $7 the
-// diff limit, $8 the output cap, $9 the restage count R, then the untracked count U, R restage paths, U untracked paths,
+// diff limit, $8 the output cap, $9 the restage count R, then the untracked count U, the count L of restage paths listed
+// untracked (they come first), the cap on the others that are on disk, R restage paths, U untracked paths,
 // and prefetch items (`n<path>` working tree, `o<path>` at head). One meta line per argument, in order:
-// restage `-` vanished, `O` over the cap, `F` git could not stage it, `S` staged (then the tracked diff is redone);
+// restage `-` not on disk, `C` past that cap, `O` over the size cap, `F` git could not stage it, `S` staged (then the tracked diff is redone);
 // untracked `-` vanished, `<size>` over the cap, `<size> D` deferred (once one is, all later ones are), `<size> d` diffed;
 // prefetch `-` absent, `L` read it lazily, `<bytes>` its content follows.
 // Prints "<meta bytes>\0<tracked>\0<untracked>\0<prefetch>\0", then the four parts.
@@ -185,7 +188,8 @@ trap 'e=$?; rm -rf -- "$d" || { echo "${LEFT_MARK}" >&2; [ "$e" -ne 0 ] || exit 
 cd -- "$1" || exit 3
 alt=$3 h=$4 max=$5 budget=$6 maxd=$7 cap=$8 n=$9
 shift 9
-u=$1; shift
+u=$1 listed=$2 most=$3
+shift 3
 r=$(pwd -P) || exit 3
 GIT_INDEX_FILE=$d/index; export GIT_INDEX_FILE
 : > "$d/meta" && : > "$d/tracked" && : > "$d/untracked" && : > "$d/pre" || exit 6
@@ -216,9 +220,11 @@ if [ "$n" -gt 0 ]; then
   fm=$(${GIT} config --bool --get core.filemode) || fm=true
 fi
 : > "$d/stage" || exit 6
-k=0
+k=0 j=0
 for f; do [ "$k" -lt "$n" ] || break; k=$((k + 1))
-  if ! ondisk "$f" || ! size "$f"; then echo -
+  if ! ondisk "$f"; then echo -
+  elif [ "$k" -gt "$listed" ] && { j=$((j + 1)); [ "$j" -gt "$most" ]; }; then echo C
+  elif ! size "$f"; then echo -
   elif [ "$s" -gt "$max" ]; then echo O
   elif blob "$f"; then echo "$mode $sha"
   else echo F; fi >> "$d/stage"
@@ -229,7 +235,7 @@ staged=
 exec 3< "$d/stage"
 while [ "$n" -gt 0 ]; do f=$1; shift; n=$((n - 1)); read -r m sha <&3
   case $m in
-  -|O|F) echo "$m" ;;
+  -|C|O|F) echo "$m" ;;
   *) if ${GIT} update-index --add --cacheinfo "$m" "$sha" "$f" 2>/dev/null; then echo S; staged=1; else echo F; fi ;;
   esac >> "$d/meta"
 done
@@ -373,11 +379,11 @@ export async function scanWorktree(place, { maxDiffBytes }) {
  * then removes the private dir; when it fails, the caller removes it (`discardTemp`). Resolves {restage: [meta], untracked: [meta], prefetch: [null | 'lazy' | content],
  * tracked (the redone diff, '' when nothing was staged), untrackedDiff}.
  */
-export async function finishWorktree(place, { dir, objects, head, maxFileBytes, maxDiffBytes, restage, untracked, prefetch }) {
+export async function finishWorktree(place, { dir, objects, head, maxFileBytes, maxDiffBytes, restage, listed, maxUnlisted, untracked, prefetch }) {
   const cap = outputCap(maxDiffBytes);
   const items = prefetch.map(({ side, path }) => `${side === 'old' ? 'o' : 'n'}${path}`);
   const args = [dir, cQuote(objects), head, String(maxFileBytes), String(Math.floor(maxDiffBytes / 3)), String(maxDiffBytes), String(cap),
-    String(restage.length), String(untracked.length), ...restage, ...untracked, ...items];
+    String(restage.length), String(untracked.length), String(listed), String(maxUnlisted), ...restage, ...untracked, ...items];
   const r = await call(place, ['sh', '-c', FINISH, 'sh', place.path, ...args], 'sh script', { ok: [0, 6, 9, DIR_LEFT], maxBuffer: cap, bytes: true });
   if (r.code === DIR_LEFT) warnLeft(place, dir); // the diff succeeded: it is answered
   else if (r.code !== 0) {

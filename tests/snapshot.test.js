@@ -9,7 +9,7 @@ import { fakeCc } from './_fakeCc.js';
 import { resolveTarget, buildSnapshot } from '../src/snapshot.js';
 import { parseDiff } from '../src/diff.js';
 import { attempt } from '../src/refusals.js';
-import { statusOf, commitLog, removeTemp, sizes, objectsExist, DIFF_FLAGS, ARGV_BUDGET } from '../src/git.js';
+import { statusOf, commitLog, removeTemp, sizes, objectsExist, DIFF_FLAGS, ARGV_BUDGET, MAX_UNLISTED_RESTAGE } from '../src/git.js';
 
 let cc;
 before(async () => { cc = await fakeCc(); });
@@ -358,7 +358,7 @@ test('untracked files are chunked by summed size: a chunk closes before it passe
   // not (1200), so it and every later one go to the batched untracked diff, chunked by the same budget.
   const { snap } = await snapOf(r, 'uncommitted', {}, { maxDiffBytes: 3000 });
   const [finish] = cc.state.execCalls.filter(isFinish);
-  assert.deepEqual(finish.argv.slice(14), names, 'every untracked path went to the finishing call');
+  assert.deepEqual(finish.argv.slice(16), names, 'every untracked path went to the finishing call');
   const chunks = scriptCalls('--no-index').filter((b) => !isFinish(b)).map((b) => b.argv.slice(5));
   assert.deepEqual(chunks, [['s3.txt', 's4.txt'], ['s5.txt']]);
   assert.deepEqual(snap.files.map((f) => [f.path, f.additions]), names.map((n) => [n, 1]));
@@ -567,6 +567,41 @@ test('uncommitted: restaging applies the clean filter of a directory-scoped attr
   r.commit({ '.gitattributes': 'sub/*.txt filter=up\n', 'sub/f.txt': 'same\n' });
   r.git('rm', '--cached', '-q', 'sub/f.txt');
   assert.deepEqual(paths((await snapOf(r, 'uncommitted')).snap), [], 'unchanged once filtered, so no entry');
+});
+
+const statuses = (snap, prefix) => snap.files.filter((f) => f.path.startsWith(prefix)).map((f) => f.status);
+
+test('uncommitted: of many ignored rm --cached paths only MAX_UNLISTED_RESTAGE are restaged; the rest stay deleted', async (t) => {
+  // Invariant: the paths restaged without being listed untracked are capped (each costs git processes), and a capped read says so.
+  const r = repo();
+  const names = Array.from({ length: MAX_UNLISTED_RESTAGE + 5 }, (_, i) => `big/${String(i).padStart(4, '0')}.txt`);
+  r.commit(Object.fromEntries(names.map((n) => [n, 'one\n'])));
+  r.git('rm', '-r', '-q', '--cached', 'big');
+  fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), 'big/\n');
+  for (const n of names) r.write(n, 'two\n');
+  const warn = t.mock.method(console, 'warn', () => {});
+  const { snap } = await snapOf(r, 'uncommitted');
+  assert.deepEqual(statuses(snap, 'big/'), [...Array(MAX_UNLISTED_RESTAGE).fill('modified'), ...Array(5).fill('deleted')]);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /\b5\b/);
+});
+
+test('uncommitted: the restage cap counts neither plain deletions nor paths listed untracked', async (t) => {
+  // Invariant: only a path that is on disk and not listed untracked uses up the cap, so deletions never push one past it.
+  const r = repo();
+  const gone = ['a1', 'a2', 'a3'];
+  const listed = ['l1', 'l2', 'l3'];
+  const ignored = ['z1', 'z2', 'z3'];
+  r.commit(Object.fromEntries([...gone, ...listed, ...ignored].map((n) => [n, 'one\n'])));
+  for (const n of gone) r.remove(n);
+  r.git('rm', '-q', '--cached', ...listed, ...ignored);
+  fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), 'z*\n');
+  for (const n of [...listed, ...ignored]) r.write(n, 'two\n');
+  t.mock.method(console, 'warn', () => {});
+  const { snap } = await snapOf(r, 'uncommitted', {}, { maxUnlistedRestage: 2 });
+  assert.deepEqual(statuses(snap, 'a'), ['deleted', 'deleted', 'deleted']);
+  assert.deepEqual(statuses(snap, 'l'), ['modified', 'modified', 'modified']);
+  assert.deepEqual(statuses(snap, 'z'), ['modified', 'modified', 'deleted']);
 });
 
 test('uncommitted: a path appears once even when other files are deleted, added and untracked at the same time', async () => {
@@ -842,9 +877,9 @@ test('untracked paths past the argument budget are measured and diffed by the ba
   r.write(names.at(-1), 'x'.repeat(50));
   const { snap } = await snapOf(r, 'uncommitted', {}, { maxUntracked: 2000, maxFileBytes: 20 });
   const [finish] = cc.state.execCalls.filter(isFinish);
-  const passed = finish.argv.length - 14;
+  const passed = finish.argv.length - 16;
   assert.ok(passed > 0 && passed < names.length, `${passed} paths in the finishing call`);
-  assert.ok(finish.argv.slice(14).join('').length <= ARGV_BUDGET);
+  assert.ok(finish.argv.slice(16).join('').length <= ARGV_BUDGET);
   assert.equal(scriptCalls('ls -ldn').filter((b) => !isFinish(b)).length > 0, true, 'the rest were measured');
   const perFile = names.slice(0, -1).map((n) => {
     try { return execFileSync('git', ['-C', r.dir, ...DIFF_FLAGS, '--no-index', '--', '/dev/null', n], { encoding: 'utf8' }); } catch (e) { return e.stdout; }

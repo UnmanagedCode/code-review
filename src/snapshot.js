@@ -60,10 +60,12 @@ function planFinish(scan, limits, prefetch) {
   // A path HEAD has but the index lacks (`git rm --cached`) shows up deleted, and untracked unless ignored.
   // Staging it into the private index makes `diff HEAD` report the working tree against HEAD, once.
   // Every deleted path is a candidate (SCAN's one diff does not tell these from plain deletions): FINISH answers `-` for
-  // one that is not on disk, and it stays deleted. Those listed untracked go first, outside the budget's cut.
+  // one that is not on disk, and it stays deleted. Those listed untracked go first, outside the budget's cut and the cap
+  // FINISH puts on the others.
   const present = new Set(files.filter((f) => f.status !== 'deleted').map((f) => f.path)); // a type change lists its path twice
   const gone = files.filter((f) => f.status === 'deleted' && !present.has(f.path)).map((f) => f.path);
   const restage = gone.filter((p) => others.has(p));
+  const listed = restage.length;
   let restageBytes = restage.reduce((n, p) => n + Buffer.byteLength(p) + 1, 0);
   for (const p of gone.filter((x) => !others.has(x))) {
     restageBytes += Buffer.byteLength(p) + 1;
@@ -86,7 +88,7 @@ function planFinish(scan, limits, prefetch) {
     const at = side === 'old' ? (inDiff.get(file).oldPath ?? file) : file;
     reads.set(`${side}\0${at}`, { side, path: at });
   }
-  return { files, restage, rels, counted, passed, reads };
+  return { files, restage, listed, rels, counted, passed, reads };
 }
 
 /**
@@ -103,7 +105,7 @@ async function uncommittedDiff(checkout, limits, prefetch) {
     plan = planFinish(scan, limits, prefetch);
     done = await git.finishWorktree(checkout, {
       dir: scan.dir, objects: scan.objects, head: scan.head, maxFileBytes: limits.maxFileBytes, maxDiffBytes: limits.maxDiffBytes,
-      restage: plan.restage, untracked: plan.counted.slice(0, plan.passed), prefetch: [...plan.reads.values()],
+      restage: plan.restage, listed: plan.listed, maxUnlisted: limits.maxUnlistedRestage, untracked: plan.counted.slice(0, plan.passed), prefetch: [...plan.reads.values()],
     });
   } catch (e) {
     await git.discardTemp(checkout, scan.dir);
@@ -113,6 +115,8 @@ async function uncommittedDiff(checkout, limits, prefetch) {
   let { files } = plan;
   // Over the cap (O) or unreadable to git (F): listed, not diffed. Vanished (-): it stays deleted.
   const oversize = restage.filter((_, i) => done.restage[i] === 'O' || done.restage[i] === 'F');
+  const capped = done.restage.filter((m) => m === 'C').length;
+  if (capped) console.warn(`code-review: ${capped} paths missing from the index of ${checkout.path} are past the restage cap and show as deleted`);
   if (done.restage.includes('S')) files = parseDiff(done.tracked);
   files = files.filter((f) => !oversize.includes(f.path));
   const overflow = counted.slice(passed);
@@ -148,7 +152,7 @@ export const snapshotGone = (sha) => new Refusal('SNAPSHOT_GONE', `commit ${sha.
  * calls; `prefetch` ([{side, file}]) names the lines read in the second one.
  */
 export async function buildSnapshot({ kind, repo, checkout, baseSha, headSha, verified = false, prefetch = [], limits: given = {} }) {
-  const limits = { maxFileBytes: git.MAX_FILE_BYTES, maxUntracked: git.MAX_UNTRACKED_FILES, maxDiffBytes: git.MAX_DIFF_BYTES, ...given };
+  const limits = { maxFileBytes: git.MAX_FILE_BYTES, maxUntracked: git.MAX_UNTRACKED_FILES, maxUnlistedRestage: git.MAX_UNLISTED_RESTAGE, maxDiffBytes: git.MAX_DIFF_BYTES, ...given };
   if (kind === 'uncommitted') {
     const { files, head, prefetched } = await uncommittedDiff(checkout, limits, prefetch);
     const fingerprint = createHash('sha256').update(head).update(JSON.stringify(files)).digest('hex');

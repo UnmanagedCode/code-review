@@ -57,9 +57,19 @@ const tooLargeFile = (rel, status = 'added') => {
 function planFinish(scan, limits, prefetch) {
   const files = parseDiff(scan.tracked);
   const others = new Set(scan.others);
-  // A path HEAD has but the index lacks (`git rm --cached`) shows up deleted and untracked.
+  // A path HEAD has but the index lacks (`git rm --cached`) shows up deleted, and untracked unless ignored.
   // Staging it into the private index makes `diff HEAD` report the working tree against HEAD, once.
-  const restage = files.filter((f) => f.status === 'deleted' && others.has(f.path)).map((f) => f.path);
+  // Every deleted path is a candidate (SCAN's one diff does not tell these from plain deletions): FINISH answers `-` for
+  // one that is not on disk, and it stays deleted. Those listed untracked go first, outside the budget's cut.
+  const present = new Set(files.filter((f) => f.status !== 'deleted').map((f) => f.path)); // a type change lists its path twice
+  const gone = files.filter((f) => f.status === 'deleted' && !present.has(f.path)).map((f) => f.path);
+  const restage = gone.filter((p) => others.has(p));
+  let restageBytes = restage.reduce((n, p) => n + Buffer.byteLength(p) + 1, 0);
+  for (const p of gone.filter((x) => !others.has(x))) {
+    restageBytes += Buffer.byteLength(p) + 1;
+    if (restageBytes > git.ARGV_BUDGET) break; // the rest stay deleted
+    restage.push(p);
+  }
   const restaged = new Set(restage);
   const rels = scan.others.filter((p) => !restaged.has(p));
   // Past the count cap a path is tooLarge whatever its size, so only the first `maxUntracked` are measured.

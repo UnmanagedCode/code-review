@@ -190,6 +190,12 @@ r=$(pwd -P) || exit 3
 GIT_INDEX_FILE=$d/index; export GIT_INDEX_FILE
 : > "$d/meta" && : > "$d/tracked" && : > "$d/untracked" && : > "$d/pre" || exit 6
 size() { l=$(ls -ldn -- "./$1" 2>/dev/null) || return 1; s=$(printf '%s\\n' "$l" | awk 'NR==1{print $5}'); case $s in ''|*[!0-9]*) s=0 ;; esac; }
+# Whether $1 is a file or symlink of this checkout: reached through no symlinked directory and no nested repository.
+ondisk() {
+  [ -f "./$1" ] || [ -L "./$1" ] || return 1
+  q=$1
+  while case $q in */*) true ;; *) false ;; esac; do q=\${q%/*}; [ ! -L "./$q" ] && [ ! -e "./$q/.git" ] || return 1; done
+}
 # The blob and mode \`update-index --add\` would record for $1 (whose \`ls -ldn\` line size() left in $l): a symlink's target
 # (unfiltered), else the file through its filters; 100755 when the owner may execute it and core.filemode holds. Written
 # with -w while the private object dir has no alternates, so it lands there and the real store is never asked (or freshened).
@@ -210,7 +216,7 @@ fi
 : > "$d/stage" || exit 6
 k=0
 for f; do [ "$k" -lt "$n" ] || break; k=$((k + 1))
-  if ! size "$f"; then echo -
+  if ! ondisk "$f" || ! size "$f"; then echo -
   elif [ "$s" -gt "$max" ]; then echo O
   elif blob "$f"; then echo "$mode $sha"
   else echo F; fi >> "$d/stage"

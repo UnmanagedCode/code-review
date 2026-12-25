@@ -459,6 +459,71 @@ test('uncommitted: a file removed from the index and edited on disk has one "mod
   assert.deepEqual(snap.files[0].hunks[0].lines.filter((l) => l.t !== 'ctx').map((l) => l.text), ['two', 'TWO']);
 });
 
+test('uncommitted: a path removed with rm --cached and now ignored is compared with what is on disk; a git rm path stays deleted', async () => {
+  // Invariant: a path HEAD has and the index lacks is restaged when it is on disk, listed as untracked or not.
+  const r = repo();
+  r.commit({ 'edited.txt': 'one\n', 'same.txt': 's\n', 'removed.txt': 'r\n' });
+  r.commit({ '.gitignore': 'edited.txt\nsame.txt\n' });
+  r.git('rm', '--cached', '-q', 'edited.txt', 'same.txt');
+  r.git('rm', '-q', 'removed.txt');
+  r.write('edited.txt', 'two\n');
+  const before = gitDirSig(r.dir);
+  const { snap } = await snapOf(r, 'uncommitted');
+  assert.deepEqual(snap.files.map((f) => [f.path, f.status]).sort(), [['edited.txt', 'modified'], ['removed.txt', 'deleted']]);
+  assert.equal(cc.state.execCalls.length, 2);
+  assert.deepEqual(gitDirSig(r.dir), before);
+});
+
+for (const ignored of [false, true]) {
+  test(`uncommitted: a deleted path that something else now stands at stays deleted, ${ignored ? 'the replacement ignored' : 'the replacement not ignored'}`, async () => {
+    // Invariant: only a file or symlink reached through real directories of this checkout is restaged: not a directory,
+    // nothing behind a symlinked parent (which is never read), nothing inside a submodule; a type change keeps both entries.
+    const big = 'x'.repeat(50) + '\n';
+    const entries = async (r) => (await snapOf(r, 'uncommitted', {}, { maxFileBytes: 10 })).snap.files
+      .map((f) => [f.path, f.status, Boolean(f.tooLarge)]).sort();
+    const exclude = (r, p) => { if (ignored) fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), `${p}\n`); };
+
+    const dir = repo();
+    dir.commit({ 'x': 'one\n' });
+    dir.remove('x');
+    dir.write('x/inner', 'i\n');
+    exclude(dir, 'x');
+    assert.deepEqual(await entries(dir), [['x', 'deleted', false], ...(ignored ? [] : [['x/inner', 'added', false]])]);
+
+    const linked = repo();
+    linked.commit({ 'd/f.txt': 'one\n' });
+    const outside = path.join(path.dirname(linked.dir), 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'f.txt'), big);
+    linked.remove('d');
+    fs.symlinkSync('../outside', path.join(linked.dir, 'd'));
+    exclude(linked, 'd');
+    // The untracked link `d` itself is left aside: only what lies behind it is at stake.
+    assert.deepEqual((await entries(linked)).filter(([p]) => p !== 'd'), [['d/f.txt', 'deleted', false]]);
+
+    const module = repo();
+    module.commit({ 's/a.txt': 'one\n' });
+    module.git('rm', '-r', '-q', '--cached', 's');
+    module.remove('s/a.txt');
+    git(path.join(module.dir, 's'), 'init', '-q');
+    fs.writeFileSync(path.join(module.dir, 's', 'a.txt'), big);
+    git(path.join(module.dir, 's'), 'add', 'a.txt');
+    git(path.join(module.dir, 's'), 'commit', '-q', '-m', 'sub');
+    module.git('add', 's');
+    exclude(module, 's');
+    assert.deepEqual(await entries(module), [['s', 'added', false], ['s/a.txt', 'deleted', false]]);
+
+    const typed = repo();
+    fs.symlinkSync('nowhere', path.join(typed.dir, 't'));
+    typed.commit({});
+    typed.remove('t');
+    typed.write('t', big);
+    typed.git('add', 't');
+    exclude(typed, 't');
+    assert.deepEqual(await entries(typed), [['t', 'added', false], ['t', 'deleted', false]]);
+  });
+}
+
 test('uncommitted: a path appears once even when other files are deleted, added and untracked at the same time', async () => {
   const r = repo();
   r.commit({ 'a.txt': 'a\n', 'gone.txt': 'g\n', 'b.txt': 'b\n' });

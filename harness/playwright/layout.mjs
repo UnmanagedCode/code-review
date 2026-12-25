@@ -1,5 +1,6 @@
 // Layout checks that need a real engine (happy-dom has no layout): the review pane's tabs stay inside their row, a
-// dialog's footer and Close stay usable, and a long thread place stays inside its card. Own seeded world.
+// dialog's footer and Close stay usable, a long thread place stays inside its card, and a jumped-to card ends up
+// centred. Own seeded world.
 // Run: node harness/playwright/layout.mjs   (needs `npm install` first, for frontend/dist)
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -174,12 +175,57 @@ async function place(page) {
   }
 }
 
+// D. A cold link to a thread ends with its card centred, though context opens above it after the first scroll. Scroll
+// anchoring can hide a miss, so every case also runs without it.
+async function landing() {
+  const big = await world.bigFile();
+  const ids = {};
+  for (const line of [900, 1005, 11005]) {
+    ids[line] = (await world.call('POST', `reviews/${big}/threads`, { anchor: { kind: 'lines', file: 'big.js', side: 'new', startLine: line, endLine: line }, kind: 'comment', body: `On line ${line}.` })).thread.id;
+  }
+  const NO_ANCHOR = () => document.addEventListener('DOMContentLoaded', () => {
+    document.head.appendChild(Object.assign(document.createElement('style'), { textContent: '* { overflow-anchor: none !important }' }));
+  });
+  for (const anchoring of [true, false]) {
+    await run(async (page) => {
+      for (const [w, h] of [[1280, 800], [1280, 340], [390, 844]]) {
+        for (const line of [1005, 11005]) {
+          const label = `${line}-${w}x${h}${anchoring ? '' : '-no-anchor'}`;
+          await check(`D landing ${label}`, async () => {
+            await page.setViewportSize({ width: w, height: h });
+            await page.goto(q({ worktree: 'big', review: big, file: 'big.js', side: 'new', thread: ids[line] }));
+            const card = page.getByRole('main').locator('article', { hasText: `On line ${line}.` });
+            await card.waitFor();
+            await page.locator('[data-cell="new:900"]').waitFor({ state: 'attached' });
+            await page.waitForTimeout(1000);
+            await shot(page, `landing-${label}`);
+            const at = await card.evaluate((el) => {
+              const main = el.closest('main');
+              const [r, m] = [el.getBoundingClientRect(), main.getBoundingClientRect()];
+              return {
+                off: Math.round(r.top + r.height / 2 - (m.top + m.height / 2)),
+                atEnd: main.scrollHeight - main.clientHeight - main.scrollTop <= 1,
+                visible: r.top >= m.top && r.bottom <= m.bottom,
+              };
+            });
+            // Line 11005 is near the end of the file: where `main` cannot scroll far enough to centre its card, the card
+            // is below centre, wholly visible, with `main` at its end.
+            const atLimit = line === 11005 && at.atEnd && at.off > 0 && at.visible;
+            assert.ok(Math.abs(at.off) <= 2 || atLimit, `card is ${at.off}px off-centre`);
+          });
+        }
+      }
+    }, anchoring ? undefined : NO_ANCHOR);
+  }
+}
+
 try {
   await run(async (page) => {
     await tabs(page);
   });
   await run(dialogs, FAILING_BRIDGE);
   await run(place);
+  await landing();
   assert.equal(failures, 0, `${failures} layout check(s) failed`);
   console.log('layout ok');
 } finally {

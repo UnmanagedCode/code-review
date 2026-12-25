@@ -1,12 +1,15 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
-import { expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { agent, groupAnchor, guideGroup, guideView, message, refusal, review, thread, linesAnchor } from '@/test/fixtures';
-import { parseRoute } from '@/lib/route';
+import { navigate, parseRoute } from '@/lib/route';
 import type { LinesAnchor } from '@/lib/types';
+import { installResizeObserver } from '@/test/fakeResizeObserver';
 import { renderInReview } from '@/test/renderCtx';
+import { ReviewProvider } from '@/test/reviewProvider';
 import { stubFetch } from '@/test/stubFetch';
+import { SETTLE_MS } from './keepInView';
 import { ThreadCard } from './ThreadCard';
 
 const patchBody = (net: ReturnType<typeof stubFetch>) => net.calls.find((c) => c.method === 'PATCH')?.body;
@@ -382,4 +385,75 @@ test('the state chip shows per state, never for verify-resolution or a null stat
   unmount();
   renderInReview(<ThreadCard thread={thread({ state: null })} />, { round: 1, readOnly: true });
   for (const label of Object.values(labels)) expect(screen.queryByText(label)).toBeNull();
+});
+
+describe('landing on the routed thread', () => {
+  const arrive = (query = '?thread=t-1') => {
+    history.replaceState(null, '', query);
+    const observer = installResizeObserver();
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+    /** How often a layout change after this point scrolls. */
+    const scrollsOnResize = () => { scroll.mockClear(); observer.resize('all', 100); return scroll.mock.calls.length; };
+    const observing = (el: Element) => observer.observed().some((o) => o.contains(el));
+    return { scrollsOnResize, observing };
+  };
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  // Invariant: a landing survives late layout changes.
+  test('a resize after arrival scrolls the card again', () => {
+    const { scrollsOnResize } = arrive();
+    renderInReview(<ThreadCard thread={thread()} />);
+    expect(scrollsOnResize()).toBeGreaterThan(0);
+  });
+
+  // Invariant: the user's own scroll is never overridden.
+  test.each(['wheel', 'touchStart', 'pointerDown', 'keyDown'] as const)('after %s a resize does not scroll', (name) => {
+    const { scrollsOnResize } = arrive();
+    renderInReview(<ThreadCard thread={thread()} />);
+    fireEvent[name](window);
+    expect(scrollsOnResize()).toBe(0);
+  });
+
+  // Invariant: re-centring is bounded in time.
+  test('once the settle time has passed a resize does not scroll', () => {
+    vi.useFakeTimers();
+    const { scrollsOnResize } = arrive();
+    renderInReview(<ThreadCard thread={thread()} />);
+    act(() => { vi.advanceTimersByTime(SETTLE_MS); });
+    expect(scrollsOnResize()).toBe(0);
+  });
+
+  // Invariant: no observer outlives the arrival.
+  test('when the route leaves the thread nothing of the card is observed', () => {
+    const { observing } = arrive();
+    renderInReview(<ThreadCard thread={thread()} />);
+    const card = screen.getByRole('article');
+    expect(observing(card)).toBe(true);
+    act(() => navigate({ thread: undefined }));
+    expect(observing(card)).toBe(false);
+  });
+
+  // Invariant: a hidden copy never drives the scroll.
+  test('a card under a hidden panel is not observed', () => {
+    const { observing } = arrive();
+    renderInReview(<div hidden><ThreadCard thread={thread()} /></div>);
+    expect(observing(screen.getByRole('article', { hidden: true }))).toBe(false);
+  });
+
+  // Invariant: a read mark never restarts the landing.
+  test('a read mark after the user acted does not restart the landing', () => {
+    const { scrollsOnResize } = arrive();
+    stubFetch({ 'POST api/reviews/r-1/read': { review: review() } });
+    const { value, rerender } = renderInReview(<ThreadCard thread={thread({ unread: 2 })} />);
+    fireEvent.wheel(window);
+    rerender(<ReviewProvider value={value}><ThreadCard thread={thread({ unread: 0 })} /></ReviewProvider>);
+    expect(scrollsOnResize()).toBe(0);
+  });
+
+  // Invariant: the diff's cited lines keep priority over the card.
+  test('in the diff with cited lines a resize does not scroll', () => {
+    const { scrollsOnResize } = arrive('?thread=t-1&lines=3');
+    renderInReview(<ThreadCard thread={thread()} inDiff />);
+    expect(scrollsOnResize()).toBe(0);
+  });
 });

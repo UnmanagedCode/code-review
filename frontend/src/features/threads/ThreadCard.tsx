@@ -12,6 +12,7 @@ import { useReviewActions } from '@/state/threads';
 import { usePaneTab } from '@/features/review/paneTab';
 import { useJumpNav } from '@/features/nav/jumpNavContext';
 import { AuthorBadge } from './AuthorBadge';
+import { keepInView } from './keepInView';
 import { KindBadge } from './KindBadge';
 import { MessageBody } from './MessageBody';
 import { ReplyBox } from './ReplyBox';
@@ -83,11 +84,22 @@ export function ThreadCard({ thread, dropped = false, showLocation = false, unpl
   const focused = route.thread === thread.id;
   const walked = nav.threads.available ? nav.threads.order.findIndex((t) => t.id === thread.id) : -1;
   const marked = useRef(false);
+  // Landing on the routed thread. Apart from the read mark, whose response must not restart it after the user has scrolled.
+  useEffect(() => {
+    const el = ref.current;
+    if (!focused || !el) return;
+    const land = () => el.scrollIntoView?.({ block: 'center' });
+    land();
+    // A hidden copy (a force-mounted tab) leaves the focus request and the scroll to the visible one.
+    if (el.closest('[hidden]')) return;
+    // A step (n/p/u) routed here: take focus so Tab reaches the reply box.
+    if (nav.takeThreadFocus(thread.id, inDiff)) el.focus({ preventScroll: true });
+    // In the diff, cited lines have priority over the card: `FileDiff` keeps them in view.
+    if (inDiff && route.lines) return;
+    return keepInView(el, land);
+  }, [focused, dropped]);
   useEffect(() => {
     if (!focused) { marked.current = false; return; }
-    ref.current?.scrollIntoView?.({ block: 'center' });
-    // A step (n/p/u) routed here: take focus so Tab reaches the reply box. A hidden copy (a force-mounted tab) leaves the request to the visible one.
-    if (ref.current && !ref.current.closest('[hidden]') && nav.takeThreadFocus(thread.id, inDiff)) ref.current.focus({ preventScroll: true });
     if (thread.unread > 0 && !marked.current && !dropped) { marked.current = true; void actions.markRead(thread.id); }
   }, [focused, thread.unread, dropped]);
 

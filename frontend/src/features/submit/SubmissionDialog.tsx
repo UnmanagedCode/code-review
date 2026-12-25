@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { getBridge } from '@/lib/bridge';
 import { bridgeMessage, isBridgeCode } from '@/lib/refusals';
@@ -32,22 +32,24 @@ export function SubmissionDialog({ sub, title }: { sub: ReturnType<typeof useSub
 
   return (
     <Dialog open={!!dialogState} onOpenChange={(o) => !o && sub.close()}>
-      <DialogContent className="[&>*]:min-w-0">
-        <DialogHeader>
-          <DialogTitle>{submission?.kind === 'guide' ? 'Guide me' : title}</DialogTitle>
-          <DialogDescription>
-            {dialogState?.phase === 'manual' && 'No cc connection here: copy this prompt into the recipient session.'}
-            {dialogState?.phase === 'failed' && 'The prompt was not delivered.'}
-            {dialogState?.phase === 'timedOut' && 'cc didn’t answer — the prompt may not have arrived.'}
-          </DialogDescription>
-        </DialogHeader>
-        {dialogState?.phase === 'failed' && (
-          <Alert variant="destructive"><AlertDescription>{bridgeMessage(dialogState.code)}{!isBridgeCode(dialogState.code) && ' (not recorded)'}</AlertDescription></Alert>
-        )}
-        {dialogState?.phase === 'timedOut' && (
-          <Alert variant="warning"><AlertDescription id="retry-warning">The prompt may already have arrived, so retrying could deliver it twice.</AlertDescription></Alert>
-        )}
-        <Textarea ref={textRef} readOnly rows={10} aria-label="Prompt" value={submission?.text ?? ''} className="font-mono text-xs" />
+      <DialogContent showCloseButton={false}>
+        <DialogBody>
+          <DialogHeader>
+            <DialogTitle>{submission?.kind === 'guide' ? 'Guide me' : title}</DialogTitle>
+            <DialogDescription>
+              {dialogState?.phase === 'manual' && 'No cc connection here: copy this prompt into the recipient session.'}
+              {dialogState?.phase === 'failed' && 'The prompt was not delivered.'}
+              {dialogState?.phase === 'timedOut' && 'cc didn’t answer — the prompt may not have arrived.'}
+            </DialogDescription>
+          </DialogHeader>
+          {dialogState?.phase === 'failed' && (
+            <Alert variant="destructive"><AlertDescription>{bridgeMessage(dialogState.code)}{!isBridgeCode(dialogState.code) && ' (not recorded)'}</AlertDescription></Alert>
+          )}
+          {dialogState?.phase === 'timedOut' && (
+            <Alert variant="warning"><AlertDescription id="retry-warning">The prompt may already have arrived, so retrying could deliver it twice.</AlertDescription></Alert>
+          )}
+          <Textarea ref={textRef} readOnly rows={10} aria-label="Prompt" value={submission?.text ?? ''} className="font-mono text-xs" />
+        </DialogBody>
         <DialogFooter>
           {dialogState?.phase === 'manual' ? (
             <Button variant="ghost" onClick={sub.close}>Close</Button>

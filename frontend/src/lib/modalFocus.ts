@@ -139,40 +139,6 @@ function openFocus(e: Event) {
   }
 }
 
-/** Room kept around a focused control for its focus ring. */
-const FOCUS_RING_PX = 3;
-
-/**
- * Scrolls a modal just enough that a control taking focus is not under the sticky footer, nor above the content's top;
- * a control taller than the space between shows its top. The footer is measured, its height being whatever its buttons
- * wrap to. Focus that follows a pointer press is left alone: what was pressed is visible, and moving it would take it
- * from under the pointer.
- */
-function keepFocusClear(content: HTMLElement): () => void {
-  let pointer = false;
-  const pressed = () => { pointer = true; };
-  const typed = () => { pointer = false; };
-  const reveal = ({ target }: FocusEvent) => {
-    const footer = content.querySelector(':scope > [data-slot="dialog-footer"]');
-    if (pointer || !footer || !(target instanceof HTMLElement) || target === content || footer.contains(target)) return;
-    const box = content.getBoundingClientRect();
-    const el = target.getBoundingClientRect();
-    const over = el.bottom + FOCUS_RING_PX - footer.getBoundingClientRect().top;
-    const room = el.top - FOCUS_RING_PX - (box.top + content.clientTop);
-    // The rects are as painted, so mid-way through the opening zoom they are scaled; the scroll offset is not.
-    const scale = box.height / content.offsetHeight || 1;
-    content.scrollTop += Math.min(Math.max(over, 0), room) / scale;
-  };
-  content.addEventListener('pointerdown', pressed, true);
-  content.addEventListener('keydown', typed, true);
-  content.addEventListener('focusin', reveal);
-  return () => {
-    content.removeEventListener('pointerdown', pressed, true);
-    content.removeEventListener('keydown', typed, true);
-    content.removeEventListener('focusin', reveal);
-  };
-}
-
 /**
  * The content's `ref`, `onOpenAutoFocus` and `onCloseAutoFocus`: each handler runs the caller's own first, then the
  * opening focus or the return when the caller did not prevent it.
@@ -184,9 +150,7 @@ export function useContentFocus(onOpenAutoFocus?: (e: Event) => void, onCloseAut
   return {
     ref: React.useCallback((node: HTMLElement | null) => {
       register?.(node);
-      if (!node) return;
-      holdAutoFocus(node);
-      return keepFocusClear(node);
+      if (node) holdAutoFocus(node);
     }, [register]),
     onOpenAutoFocus: (e: Event) => {
       onOpenAutoFocus?.(e);

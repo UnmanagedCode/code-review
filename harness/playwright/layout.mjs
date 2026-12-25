@@ -84,7 +84,8 @@ async function assertDialog(page) {
   const dialog = page.getByRole('dialog');
   for (const end of ['top', 'bottom']) {
     const bad = await dialog.evaluate((d, at) => {
-      d.scrollTop = at === 'top' ? 0 : d.scrollHeight;
+      const body = d.querySelector('[data-slot=dialog-body]') ?? d;
+      body.scrollTop = at === 'top' ? 0 : body.scrollHeight;
       const box = (n) => n.getBoundingClientRect();
       const outer = box(d);
       const out = [];
@@ -96,49 +97,86 @@ async function assertDialog(page) {
           && r.left >= Math.max(0, outer.left) - 0.5 && r.right <= Math.min(innerWidth, outer.right) + 0.5;
         if (!inside) out.push(`footer button "${b.textContent.trim()}" out of sight (y ${Math.round(r.top)}..${Math.round(r.bottom)})`);
       }
-      if (d.scrollWidth > d.clientWidth) out.push(`sideways overflow ${d.scrollWidth - d.clientWidth}px`);
+      for (const n of new Set([d, body])) if (n.scrollWidth > n.clientWidth) out.push(`sideways overflow ${n.scrollWidth - n.clientWidth}px`);
+      body.scrollTop = 0;
       return out;
     }, end);
     assert.deepEqual(bad, [], `scrolled to the ${end}`);
   }
-  await dialog.evaluate((d) => { d.scrollTop = 0; });
-  const close = await dialog.locator(':scope > button').boundingBox();
+  const close = await dialog.locator('button:has(> svg.lucide-x)').boundingBox();
   assert.ok(close.width >= 24 && close.height >= 24, `Close is ${close.width}×${close.height}`);
   const title = await dialog.locator('[data-slot=dialog-title]').boundingBox();
   const apart = title.x + title.width <= close.x || title.y >= close.y + close.height || title.y + title.height <= close.y;
   assert.ok(apart, 'Close is clear of the title');
 }
 
-/** Where the focused control sits against the dialog's visible top and its footer; null once it is clear of both. */
-const hiddenFocus = (page) => page.evaluate(() => {
+/**
+ * The focused control against what can show it: the dialog's scrolling body, or the dialog for a footer button.
+ * `prevTop` is the body's scroll before the focus moved. Answers its index among the dialog's tab stops and its name,
+ * `hidden` when its top and ring are not in view, and `needless` when the body scrolled although it was in view.
+ */
+const focusState = (page, prevTop) => page.evaluate((before) => {
   const RING = 2;
   const el = document.activeElement;
   const dialog = el?.closest('[role=dialog]');
-  if (!dialog) return 'focus is outside the dialog';
+  if (!dialog) return { index: -1, name: 'outside', hidden: 'focus is outside the dialog' };
+  const body = dialog.querySelector('[data-slot=dialog-body]') ?? dialog;
   const footer = dialog.querySelector('[data-slot=dialog-footer]');
-  if (el === dialog || footer.contains(el)) return null;
-  const [r, d, f] = [el, dialog, footer].map((n) => n.getBoundingClientRect());
-  const top = Math.max(0, d.top + dialog.clientTop);
-  const fits = r.height + 2 * RING <= f.top - top;
+  const stops = [...dialog.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+    .filter((n) => n.tabIndex >= 0 && !n.disabled && n.getAttribute('role') !== 'radiogroup' && n.checkVisibility());
+  const name = el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.textContent.trim() || el.tagName;
+  const state = { index: stops.indexOf(el), name, scrollTop: body.scrollTop, hidden: null, needless: null };
+  if (el === dialog) return state;
+  const r = el.getBoundingClientRect();
+  const inBody = body.contains(el) && !footer.contains(el);
+  const view = (inBody ? body : dialog).getBoundingClientRect();
+  const top = Math.max(0, view.top);
+  const bottom = Math.min(innerHeight, view.bottom, footer.contains(el) ? Infinity : footer.getBoundingClientRect().top);
+  const fits = r.height + 2 * RING <= bottom - top;
   // A control taller than the free space shows its top part.
   const lowest = fits ? r.bottom + RING : r.top + Math.min(24, r.height);
-  if (r.top - RING >= top - 0.5 && lowest <= f.top + 0.5) return null;
-  const name = el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.textContent.trim() || el.tagName;
-  return `"${name.slice(0, 30)}" at y ${Math.round(r.top)}..${Math.round(r.bottom)}, visible ${Math.round(top)}..${Math.round(f.top)}`;
-});
+  if (r.top - RING < top - 0.5 || lowest > bottom + 0.5) state.hidden = `"${name.slice(0, 30)}" at y ${Math.round(r.top)}..${Math.round(r.bottom)}, visible ${Math.round(top)}..${Math.round(bottom)}`;
+  const moved = body.scrollTop - before;
+  if (inBody && moved && r.top + moved - 2 * RING >= top && r.bottom + moved + 2 * RING <= bottom) state.needless = `"${name.slice(0, 30)}" was in view, yet the dialog scrolled ${Math.round(moved)}px`;
+  return state;
+}, prevTop);
 
-/** The focused control is clear on open, and after every Tab and Shift+Tab of a full lap each way. */
-async function assertFocusClear(page) {
+/** Tab stops of the open dialog, as `focusState` indexes them. */
+const tabStops = (page) => page.getByRole('dialog').evaluate((d) => [...d.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+  .filter((n) => n.tabIndex >= 0 && !n.disabled && n.getAttribute('role') !== 'radiogroup' && n.checkVisibility())
+  .map((n) => n.getAttribute('aria-label') || n.labels?.[0]?.textContent || n.textContent.trim() || n.tagName));
+
+/**
+ * The focused control is in view on open and through a full lap of Tab and of Shift+Tab, each lap reaching every tab stop
+ * (`inBody` names the ones that must be among them), and the dialog never scrolls for a control already in view.
+ * `noWrap`: the Shift+Tab lap runs from the last tab stop back to the first, without the wrap past it.
+ */
+async function assertFocusClear(page, inBody, noWrap = false) {
   const bad = new Set();
-  const note = async (how) => { const at = await hiddenFocus(page); if (at) bad.add(`${how}: ${at}`); };
-  await note('on open');
-  const lap = await page.getByRole('dialog').evaluate((d) => d.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]').length + 1);
-  for (const key of ['Tab', 'Shift+Tab']) {
-    for (let i = 0; i < lap; i++) {
-      await page.keyboard.press(key);
-      await note(key);
+  const stops = await tabStops(page);
+  for (const want of inBody) assert.ok(stops.some((n) => n.includes(want)), `no tab stop "${want}" among ${stops.join(' | ')}`);
+  let at = await focusState(page, 0);
+  const note = (how) => { for (const problem of [at.hidden, at.needless]) if (problem) bad.add(`${how}: ${problem}`); };
+  note('on open');
+  const press = async (key) => {
+    await page.keyboard.press(key);
+    at = await focusState(page, at.scrollTop);
+    note(key);
+  };
+  const lap = async (key, presses, start) => {
+    const visited = new Set(start);
+    for (let i = 0; i < presses; i++) {
+      await press(key);
+      visited.add(at.index);
     }
-  }
+    const missed = stops.filter((_, i) => !visited.has(i));
+    if (missed.length) bad.add(`${key} lap missed ${missed.join(' | ')}`);
+  };
+  await lap('Tab', stops.length + 1);
+  if (noWrap) {
+    for (let i = 0; i < stops.length && at.index !== stops.length - 1; i++) await press('Tab');
+    await lap('Shift+Tab', stops.length - 1, [at.index]);
+  } else await lap('Shift+Tab', stops.length + 1);
   assert.deepEqual([...bad], []);
 }
 
@@ -153,8 +191,8 @@ const stubBridge = (page, sends) => page.evaluate((kind) => {
   }
 }, sends);
 
-// B. Every dialog footer button is in view, the focused control is clear of the footer, Close is large enough and clear
-// of the title, nothing overflows sideways.
+// B. Every dialog footer button is in view, the focused control is in view and nothing of it behind the footer, Close is
+// large enough and clear of the title, nothing overflows sideways.
 async function dialogs(page) {
   world.session('s-long', { worktree: 'feature', title: 'A very long session title that goes on and on and on forever' });
   for (const id of [range, uncommitted]) await world.call('PATCH', `reviews/${id}`, { recipient: 's-long' });
@@ -172,60 +210,95 @@ async function dialogs(page) {
     await press(button);
     await page.getByRole('dialog').getByText(outcome).waitFor();
   };
+  /** The recap with its rows arriving after the dialog has taken focus. */
+  const slowRecap = async () => {
+    const preview = /\/submissions\/preview/;
+    await page.route(preview, async (route) => {
+      await new Promise((r) => setTimeout(r, 700));
+      await route.continue();
+    });
+    await press('Request review');
+    await page.getByRole('dialog').waitFor();
+    await page.waitForTimeout(250);
+    const early = await focusState(page, 0);
+    assert.equal(early.hidden, null, `before the recap loads: ${early.hidden}`);
+    await recap();
+    await page.unroute(preview);
+  };
+  // Each: the page, how to open it, and the body controls a Tab lap must reach.
   const DIALOGS = {
+    // Its first tab stop is a radio group, which Shift+Tab does not wrap past (Radix, inside the focus trap).
     'new-review': [q({}), async () => {
       await press('New review');
       await page.getByRole('radiogroup', { name: 'What to review' }).waitFor();
-    }],
+    }, ['Range', 'Title', 'Recipient session'], true],
     // With a bridge, so the footer carries the long "Send to" button.
-    recap: [q({ review: range }), async () => { await stubBridge(page, 'fails'); await submit(); }],
-    'recap-uncommitted': [q({ review: uncommitted }), async () => { await press('Request review'); await recap(); }],
+    recap: [q({ review: range }), async () => { await stubBridge(page, 'fails'); await submit(); }, ['Change recipient', 'Overall note', 'Preview the prompt']],
+    'recap-uncommitted': [q({ review: uncommitted }), slowRecap, ['Change recipient', 'Overall note', 'Preview the prompt']],
     recipient: [q({ review: range }), async () => {
       await press(/^Recipient:/);
       await page.getByRole('dialog').getByLabel('Session').waitFor();
-    }],
-    'failed-send': [q({ review: range }), () => deliver('fails', /^Send to/, /busy or switching models/)],
-    'manual-send': [q({ review: range }), () => deliver(null, 'Compose prompt', /No cc connection here/)],
-    'timed-out-send': [q({ review: range }), () => deliver('silent', /^Send to/, /didn’t answer/)],
+    }, ['Session']],
+    'failed-send': [q({ review: range }), () => deliver('fails', /^Send to/, /busy or switching models/), ['Prompt']],
+    'manual-send': [q({ review: range }), () => deliver(null, 'Compose prompt', /No cc connection here/), ['Prompt']],
+    'timed-out-send': [q({ review: range }), () => deliver('silent', /^Send to/, /didn’t answer/), ['Prompt']],
+  };
+  const open = async (name, width, height) => {
+    const [url, openDialog] = DIALOGS[name];
+    await page.setViewportSize({ width, height });
+    await page.goto(url);
+    await openDialog();
+    await page.waitForTimeout(250); // the dialog's enter animation
   };
   for (const [w, h] of MAIN_SIZES) {
-    for (const [name, [url, openDialog]] of Object.entries(DIALOGS)) {
+    for (const [name, [, , inBody, noWrap]] of Object.entries(DIALOGS)) {
       await check(`B ${name} ${w}x${h}`, async () => {
-        await page.setViewportSize({ width: w, height: h });
-        await page.goto(url);
-        await openDialog();
-        await page.waitForTimeout(250); // the dialog's enter animation
+        await open(name, w, h);
         await shot(page, `dialog-${name}-${w}x${h}`);
-        await check(`B focus ${name} ${w}x${h}`, () => assertFocusClear(page));
+        await check(`B focus ${name} ${w}x${h}`, () => assertFocusClear(page, inBody, noWrap));
         await assertDialog(page);
       });
     }
   }
-  // Focus that needs no help leaves the scroll alone: a click on the visible part of a control the footer overlaps, and
-  // a control already clear.
-  await check('B no needless scroll', async () => {
-    await page.setViewportSize({ width: 390, height: 260 });
-    await page.goto(DIALOGS.recap[0]);
-    await DIALOGS.recap[1]();
-    await page.waitForTimeout(250);
-    const dialog = page.getByRole('dialog');
-    const note = page.getByLabel('Overall note');
-    const at = await note.evaluate((el) => {
-      const d = el.closest('[role=dialog]');
-      const footer = () => d.querySelector('[data-slot=dialog-footer]').getBoundingClientRect().top;
-      d.scrollTop += el.getBoundingClientRect().top - (footer() - 12);
-      return { x: el.getBoundingClientRect().left + 20, y: footer() - 6, scroll: d.scrollTop };
+  // After a resize the focused control may be scrolled out of view, but is never behind the footer.
+  for (const name of Object.keys(DIALOGS)) {
+    await check(`B resize ${name}`, async () => {
+      await open(name, 390, 844);
+      await page.setViewportSize({ width: 390, height: 260 });
+      await page.waitForTimeout(400); // the dialog transitions to its new size
+      const behind = await page.evaluate(() => {
+        const el = document.activeElement;
+        const d = el.closest('[role=dialog]');
+        const footer = d.querySelector('[data-slot=dialog-footer]');
+        if (el === d || footer.contains(el)) return null;
+        const r = el.getBoundingClientRect();
+        const shownTo = Math.min(r.bottom, (d.querySelector('[data-slot=dialog-body]') ?? d).getBoundingClientRect().bottom);
+        const f = footer.getBoundingClientRect();
+        return shownTo > f.top + 0.5 && r.top < f.bottom ? `focused control at y ${Math.round(r.top)}..${Math.round(r.bottom)} is behind the footer at ${Math.round(f.top)}` : null;
+      });
+      assert.equal(behind, null);
+      await assertDialog(page);
     });
-    await page.mouse.click(at.x, at.y);
-    assert.ok(await note.evaluate((el) => el === document.activeElement), 'the click reached the note');
-    assert.equal(await dialog.evaluate((d) => d.scrollTop), at.scroll, 'a click scrolled the dialog');
-    const clear = await dialog.evaluate((d) => {
-      d.scrollTop = 0;
-      d.querySelector(':scope > button').focus({ preventScroll: true });
-      return d.scrollTop;
+  }
+  // A click on a control that is only partly in view lands where it was aimed: nothing scrolls it from under the pointer.
+  for (const [label, target] of [['note', () => page.getByLabel('Overall note')], ['preview button', () => page.getByRole('button', { name: /^Preview the prompt/ })]]) {
+    await check(`B click on a partly visible ${label}`, async () => {
+      await open('recap', 390, 260);
+      const control = target();
+      const at = await control.evaluate((el) => {
+        const d = el.closest('[role=dialog]');
+        const body = d.querySelector('[data-slot=dialog-body]') ?? d;
+        const edge = () => Math.min(body.getBoundingClientRect().bottom, d.querySelector('[data-slot=dialog-footer]').getBoundingClientRect().top);
+        body.scrollTop += el.getBoundingClientRect().top - (edge() - 12);
+        return { x: el.getBoundingClientRect().left + 20, y: edge() - 6, scroll: body.scrollTop };
+      });
+      await page.mouse.click(at.x, at.y);
+      assert.ok(await control.evaluate((el) => el === document.activeElement), 'the click reached the control');
+      if (label === 'preview button') assert.equal(await control.getAttribute('aria-expanded'), 'true', 'the click was not lost');
+      const scroll = await control.evaluate((el) => (el.closest('[data-slot=dialog-body]') ?? el.closest('[role=dialog]')).scrollTop);
+      assert.equal(scroll, at.scroll, 'a click scrolled the dialog');
     });
-    assert.equal(clear, 0, 'focusing a clear control scrolled the dialog');
-  });
+  }
   for (const id of [range, uncommitted]) await world.call('PATCH', `reviews/${id}`, { recipient: 's-author' });
 }
 

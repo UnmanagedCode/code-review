@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -122,48 +122,50 @@ export function NewReviewDialog({ project, worktree, prefill = null, onClose }: 
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>New review</DialogTitle>
-          <DialogDescription>{project} · {worktree ?? 'main checkout'}</DialogDescription>
-        </DialogHeader>
-        {checkout.error ? (
-          <Alert variant="destructive"><AlertTitle>This checkout can't be reviewed</AlertTitle><AlertDescription>{errorText(checkout.error)}</AlertDescription></Alert>
-        ) : linkError && (
-          <Alert variant="warning"><AlertTitle>This link could not be used</AlertTitle><AlertDescription>{linkError}. Choose what to review below.</AlertDescription></Alert>
-        )}
-        {pending && !checkout.error && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />Reading the link…</p>}
-        <fieldset className="flex flex-col gap-2" hidden={pending}>
-          <legend className="mb-1 text-sm font-medium">What to review</legend>
-          <RadioGroup value={kind} onValueChange={(v) => setKind(v as Kind)} aria-label="What to review">
-            {KINDS.map((k) => (
-              <div key={k.value} className="flex items-center gap-2">
-                <RadioGroupItem value={k.value} id={`kind-${k.value}`} />
-                <Label htmlFor={`kind-${k.value}`}>{k.label} <span className="text-muted-foreground">— {k.hint}</span></Label>
+      <DialogContent showCloseButton={false}>
+        <DialogBody>
+          <DialogHeader>
+            <DialogTitle>New review</DialogTitle>
+            <DialogDescription>{project} · {worktree ?? 'main checkout'}</DialogDescription>
+          </DialogHeader>
+          {checkout.error ? (
+            <Alert variant="destructive"><AlertTitle>This checkout can't be reviewed</AlertTitle><AlertDescription>{errorText(checkout.error)}</AlertDescription></Alert>
+          ) : linkError && (
+            <Alert variant="warning"><AlertTitle>This link could not be used</AlertTitle><AlertDescription>{linkError}. Choose what to review below.</AlertDescription></Alert>
+          )}
+          {pending && !checkout.error && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner />Reading the link…</p>}
+          <fieldset className="flex flex-col gap-2" hidden={pending}>
+            <legend className="mb-1 text-sm font-medium">What to review</legend>
+            <RadioGroup value={kind} onValueChange={(v) => setKind(v as Kind)} aria-label="What to review">
+              {KINDS.map((k) => (
+                <div key={k.value} className="flex items-center gap-2">
+                  <RadioGroupItem value={k.value} id={`kind-${k.value}`} />
+                  <Label htmlFor={`kind-${k.value}`}>{k.label} <span className="text-muted-foreground">— {k.hint}</span></Label>
+                </div>
+              ))}
+            </RadioGroup>
+          </fieldset>
+          {!pending && kind === 'range' && <BasePicker forkPoints={forkPoints} commits={commits.data?.commits ?? []} choice={choice} onChoice={setChoice} sha={baseSha} onSha={setBaseSha} extra={extra} />}
+          {!pending && kind === 'commit' && (
+            commits.data && commits.data.commits.length === 0 && !extra ? <Empty title="No commits" /> : (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="commit-pick">Commit</Label>
+                <CommitPicker id="commit-pick" commits={commits.data?.commits ?? []} value={commitSha} onChange={setCommitSha} placeholder="HEAD" extra={extra} />
               </div>
-            ))}
-          </RadioGroup>
-        </fieldset>
-        {!pending && kind === 'range' && <BasePicker forkPoints={forkPoints} commits={commits.data?.commits ?? []} choice={choice} onChoice={setChoice} sha={baseSha} onSha={setBaseSha} extra={extra} />}
-        {!pending && kind === 'commit' && (
-          commits.data && commits.data.commits.length === 0 && !extra ? <Empty title="No commits" /> : (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="commit-pick">Commit</Label>
-              <CommitPicker id="commit-pick" commits={commits.data?.commits ?? []} value={commitSha} onChange={setCommitSha} placeholder="HEAD" extra={extra} />
-            </div>
-          )
-        )}
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="nr-title">Title (optional)</Label>
-          <Input id="nr-title" value={title} onChange={(e) => { touched.current.title = true; setTitle(e.target.value); }} />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="nr-recipient">Recipient session</Label>
-          <NativeSelect className="w-full" id="nr-recipient" value={recipient} onChange={(e) => { touched.current.recipient = true; setRecipient(e.target.value); }}>
-            <option value="">Default</option>
-            {sessionOptions(sessions.data?.sessions.filter((s) => s.live) ?? []).map(({ session: s, name }) => <option key={s.sessionId} value={s.sessionId}>{name}</option>)}
-          </NativeSelect>
-        </div>
+            )
+          )}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="nr-title">Title (optional)</Label>
+            <Input id="nr-title" value={title} onChange={(e) => { touched.current.title = true; setTitle(e.target.value); }} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="nr-recipient">Recipient session</Label>
+            <NativeSelect className="w-full" id="nr-recipient" value={recipient} onChange={(e) => { touched.current.recipient = true; setRecipient(e.target.value); }}>
+              <option value="">Default</option>
+              {sessionOptions(sessions.data?.sessions.filter((s) => s.live) ?? []).map(({ session: s, name }) => <option key={s.sessionId} value={s.sessionId}>{name}</option>)}
+            </NativeSelect>
+          </div>
+        </DialogBody>
         <DialogFooter>
           {missing && <span className="self-center text-sm text-muted-foreground">{missing}</span>}
           <Button variant="ghost" onClick={onClose}>Cancel</Button>

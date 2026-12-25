@@ -1,10 +1,14 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { world, HUMAN, agent, editLines } from './_world.js';
 import { makeRepo, lines } from './_git.js';
 import * as reviews from '../src/reviews.js';
 import * as threads from '../src/threads.js';
 import * as store from '../src/store.js';
+import { lookupCheckout, checkoutInfo } from '../src/checkouts.js';
+import { attempt } from '../src/refusals.js';
 
 let w;
 beforeEach(async () => { w = await world(); });
@@ -704,4 +708,27 @@ test('refresh: a resolved thread that goes outdated keeps its resolution as its 
   assert.equal(after.status, 'outdated');
   assert.deepEqual(after.closed, { by: resolution.by, seq: resolution.seq, disposition: 'fixed' });
   assert.deepEqual([after.resolution, after.disposition], [resolution, 'fixed']);
+});
+
+test('a damaged index degrades its checkout\'s reviews to INDEX_UNREADABLE; the list still answers, picker and refresh refuse, threads stay', async () => {
+  // Invariant: one unreadable index never fails the review list, never reads as a gone checkout, and changes no stored thread.
+  const wt = w.addWorktree();
+  wt.commit({ 'f.js': 'x\n' });
+  wt.write('a.js', editLines({ 4: 'live' }));
+  const ids = [ok(await open()).review.id, ok(await open({ kind: 'uncommitted' })).review.id];
+  for (const id of ids) {
+    ok(await threads.annotate(id, HUMAN, { anchor: { kind: 'lines', file: id === ids[0] ? 'f.js' : 'a.js', side: 'new', startLine: id === ids[0] ? 1 : 4 }, kind: 'comment', body: 'b' }));
+  }
+  const stored = () => ids.map((id) => store.read(id).threads);
+  const before = stored();
+  fs.writeFileSync(path.resolve(wt.dir, wt.git('rev-parse', '--git-path', 'index')), 'junk'.repeat(64));
+
+  const listed = ok(await reviews.listReviews({ project: 'app' })).reviews;
+  assert.deepEqual(
+    ids.map((id) => listed.find((r) => r.id === id)).map((r) => [r.snapshotError, r.checkoutGone]),
+    [['INDEX_UNREADABLE', false], ['INDEX_UNREADABLE', false]],
+  );
+  assert.equal(codeOf(await attempt(async () => checkoutInfo(await lookupCheckout({ project: 'app', worktree: 'feature' })))), 'INDEX_UNREADABLE');
+  for (const id of ids) assert.equal(codeOf(await reviews.refreshReview(id, HUMAN)), 'INDEX_UNREADABLE', id);
+  assert.deepEqual(stored(), before);
 });

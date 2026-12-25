@@ -1,10 +1,15 @@
 import { randomBytes } from 'node:crypto';
-import { exec, EXEC_MAX_OUTPUT_BYTES } from './exec.js';
+import { exec, EXEC_MAX_OUTPUT_BYTES, UNREACHABLE } from './exec.js';
 import { Refusal } from './refusals.js';
 
 export const MAX_DIFF_BYTES = 64 * 1024 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_UNTRACKED_FILES = 500;
+/**
+ * Cap on the restage paths not listed untracked (ignored `rm --cached` paths) that are found on disk, each costing git
+ * processes. One over the file size cap counts too, and is then tooLarge.
+ */
+export const MAX_UNLISTED_RESTAGE = 200;
 
 // Pinned so user git config (external diff, textconv, prefixes, relative paths) cannot change the parsed shape.
 export const DIFF_FLAGS = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--full-index', '-M', '--src-prefix=a/', '--dst-prefix=b/', '-U3'];
@@ -17,8 +22,11 @@ const BASE_ENV = { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' };
 // fsmonitor off on every call: with core.fsmonitor=true even `git status` starts a detached daemon that writes into .git.
 // splitIndex off on every call: with core.splitIndex=true, writing the private index writes a new `sharedindex.*` into
 // the real .git; off, git still reads an existing split index and writes the private one whole.
+// Hooks off on every call: writing the private index (a diff's stat refresh, `update-index`) runs the repo's
+// `post-index-change`; `/dev/null` is no directory, so no hook is found.
+// Signature display off on every call: with log.showSignature=true, `log` runs the repo's `gpg.program`.
 // (A clean/smudge filter named by the reviewed repo's own .gitattributes still runs on working-tree paths.)
-const BASE_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false'];
+const BASE_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'core.splitIndex=false', '-c', 'core.hooksPath=/dev/null', '-c', 'log.showSignature=false'];
 // Every script that runs git spells it `${GIT}`, never a bare `git`: `cleanArgv` recognises a git-running script by
 // this string and only then prepends the `command -v git` guard (`NEED_GIT`), which turns a missing git into GIT_UNAVAILABLE.
 const GIT = `git ${BASE_ARGS.join(' ')}`;
@@ -115,6 +123,11 @@ const PATH_MISSING = 10;
 const DIR_LEFT = 11;
 // What a trap prints on stderr when it cannot remove its private dir.
 const LEFT_MARK = 'code-review: private index dir left behind';
+// Exit code of a script: git cannot read the index, or (SCAN) it is not a regular file. INDEX_UNREADABLE.
+const INDEX_ODD = 14;
+// After a git command that reads the index failed: INDEX_ODD when git cannot read the index though it can use the
+// repository (`rev-parse --git-dir` reads no index; it fails too on dubious ownership or a broken config), else exit 8.
+const INDEX_OR_FAIL = `{ ! ${GIT} ls-files >/dev/null 2>&1 && ${GIT} rev-parse --git-dir >/dev/null 2>&1 && exit ${INDEX_ODD}; exit 8; }`;
 
 // Every script enters the checkout first; `$1` is its path.
 const CD = 'cd -- "$1" || exit 3; shift';
@@ -153,9 +166,12 @@ d=$t/cr-index-$x
 mkdir -m 700 -- "$d" || exit 5
 trap 'rm -rf -- "$d" || echo "${LEFT_MARK}" >&2' EXIT
 mkdir -p "$d/objects/info" || exit 6
-if [ -e "$i" ]; then { cp -- "$i" "$d/index" && touch -r "$i" "$d/index"; } || exit 6; fi
+if [ -e "$i" ] || [ -L "$i" ]; then
+  { [ -f "$i" ] && [ ! -L "$i" ]; } || exit ${INDEX_ODD}
+  { cp -P -- "$i" "$d/index" && touch -r "$i" "$d/index"; } || exit 6
+fi
 GIT_INDEX_FILE=$d/index; export GIT_INDEX_FILE
-${GIT} ${DIFF} "$h" > "$d/tracked" || exit 8
+${GIT} ${DIFF} "$h" > "$d/tracked" || ${INDEX_OR_FAIL}
 ${GIT} ls-files --others --exclude-standard -z > "$d/others" || exit 8
 a=$(($(wc -c < "$d/tracked"))) && b=$(($(wc -c < "$d/others"))) || exit 8
 [ "$a" -le "$max" ] && [ "$b" -le "$max" ] && [ $((a + b + 65536)) -le "$cap" ] || exit 9
@@ -165,9 +181,10 @@ cat -- "$d/tracked" "$d/others"`;
 
 // Second and last call; removes the private dir however it ends. $1 the checkout, $2 the dir, $3 the C-quoted objects
 // path (alternates entry, written only when restaging), $4 head, $5 the file size cap, $6 the untracked budget, $7 the
-// diff limit, $8 the output cap, $9 the restage count R, then the untracked count U, R restage paths, U untracked paths,
+// diff limit, $8 the output cap, $9 the restage count R, then the untracked count U, the count L of restage paths listed
+// untracked (they come first), the cap on the others that are on disk, R restage paths, U untracked paths,
 // and prefetch items (`n<path>` working tree, `o<path>` at head). One meta line per argument, in order:
-// restage `-` vanished, `O` over the cap, `F` git could not stage it, `S` staged (then the tracked diff is redone);
+// restage `-` not on disk, `C` past that cap, `O` over the size cap, `F` git could not stage it, `S` staged (then the tracked diff is redone);
 // untracked `-` vanished, `<size>` over the cap, `<size> D` deferred (once one is, all later ones are), `<size> d` diffed;
 // prefetch `-` absent, `L` read it lazily, `<bytes>` its content follows.
 // Prints "<meta bytes>\0<tracked>\0<untracked>\0<prefetch>\0", then the four parts.
@@ -176,20 +193,30 @@ trap 'e=$?; rm -rf -- "$d" || { echo "${LEFT_MARK}" >&2; [ "$e" -ne 0 ] || exit 
 cd -- "$1" || exit 3
 alt=$3 h=$4 max=$5 budget=$6 maxd=$7 cap=$8 n=$9
 shift 9
-u=$1; shift
+u=$1 listed=$2 most=$3
+shift 3
 r=$(pwd -P) || exit 3
 GIT_INDEX_FILE=$d/index; export GIT_INDEX_FILE
 : > "$d/meta" && : > "$d/tracked" && : > "$d/untracked" && : > "$d/pre" || exit 6
 size() { l=$(ls -ldn -- "./$1" 2>/dev/null) || return 1; s=$(printf '%s\\n' "$l" | awk 'NR==1{print $5}'); case $s in ''|*[!0-9]*) s=0 ;; esac; }
+# Whether $1 is a file or symlink of this checkout: a relative path with no \`.\`, \`..\` or \`.git\` component (a HEAD tree
+# can name any), reached through no symlinked directory and no nested repository. The first test reads no disk.
+ondisk() {
+  case /$1/ in //*|*/./*|*/../*|*/.[gG][iI][tT]/*) return 1 ;; esac
+  [ -f "./$1" ] || [ -L "./$1" ] || return 1
+  q=$1
+  while case $q in */*) true ;; *) false ;; esac; do q=\${q%/*}; [ ! -L "./$q" ] && [ ! -e "./$q/.git" ] || return 1; done
+}
 # The blob and mode \`update-index --add\` would record for $1 (whose \`ls -ldn\` line size() left in $l): a symlink's target
 # (unfiltered), else the file through its filters; 100755 when the owner may execute it and core.filemode holds. Written
 # with -w while the private object dir has no alternates, so it lands there and the real store is never asked (or freshened).
+# --path: a filter's %f gets the path as \`git add\` passes it, not the \`./\` form.
 blob() {
   case $l in
   l*) mode=120000; lt=$(readlink -- "./$1" && echo .) || return 1; lt=\${lt%.}; lt=\${lt%?}
       sha=$(printf '%s' "$lt" | ${GIT} hash-object -w --stdin 2>/dev/null) ;;
   -*) mode=100644; [ "$fm" = true ] && case $l in ???[xs]*) mode=100755 ;; esac
-      sha=$(${GIT} hash-object -w -- "$1" 2>/dev/null) ;;
+      sha=$(${GIT} hash-object -w --path="$1" -- "./$1" 2>/dev/null) ;;
   *) return 1 ;;
   esac
 }
@@ -199,9 +226,11 @@ if [ "$n" -gt 0 ]; then
   fm=$(${GIT} config --bool --get core.filemode) || fm=true
 fi
 : > "$d/stage" || exit 6
-k=0
+k=0 j=0
 for f; do [ "$k" -lt "$n" ] || break; k=$((k + 1))
-  if ! size "$f"; then echo -
+  if ! ondisk "$f"; then echo -
+  elif [ "$k" -gt "$listed" ] && { j=$((j + 1)); [ "$j" -gt "$most" ]; }; then echo C
+  elif ! size "$f"; then echo -
   elif [ "$s" -gt "$max" ]; then echo O
   elif blob "$f"; then echo "$mode $sha"
   else echo F; fi >> "$d/stage"
@@ -212,7 +241,7 @@ staged=
 exec 3< "$d/stage"
 while [ "$n" -gt 0 ]; do f=$1; shift; n=$((n - 1)); read -r m sha <&3
   case $m in
-  -|O|F) echo "$m" ;;
+  -|C|O|F) echo "$m" ;;
   *) if ${GIT} update-index --add --cacheinfo "$m" "$sha" "$f" 2>/dev/null; then echo S; staged=1; else echo F; fi ;;
   esac >> "$d/meta"
 done
@@ -232,9 +261,10 @@ for a; do p=\${a#?}
       if [ "$e" -ge 126 ]; then echo L >> "$d/meta"; continue; fi
       f=\${f%.}; f=\${f%?}
       if [ "$e" -ne 0 ] || ! case $f in "$r"/*) true ;; *) false ;; esac || [ ! -f "$f" ]; then echo - >> "$d/meta"; continue; fi
-      cat -- "$f" > "$d/one" || { echo L >> "$d/meta"; continue; } ;;
+      head -c "$((max + 1))" -- "$f" > "$d/one" || { echo L >> "$d/meta"; continue; } ;;
   o*) k=$(${GIT} cat-file -t "$h:$p" 2>/dev/null) || { echo - >> "$d/meta"; continue; }
       [ "$k" = blob ] || { echo L >> "$d/meta"; continue; }
+      s=$(${GIT} cat-file -s "$h:$p" 2>/dev/null) && [ "$s" -le "$max" ] || { echo L >> "$d/meta"; continue; }
       ${GIT} cat-file blob "$h:$p" > "$d/one" || { echo L >> "$d/meta"; continue; } ;;
   esac
   s=$(($(wc -c < "$d/one")))
@@ -265,6 +295,8 @@ const TEMP_TEXT = {
   6: (place) => `could not prepare the private index in TMPDIR on ${place.system} (creating its objects dir or copying the index failed)`,
   7: (place) => `TMPDIR on ${place.system} is not an existing absolute directory outside the checkout and its git dir`,
 };
+
+const indexUnreadable = (path) => new Refusal('INDEX_UNREADABLE', `git cannot read the index of ${path} (damaged, not a regular file, or a split index whose shared index file is missing or damaged)`);
 
 /** `count` NUL-terminated byte lengths (or fields) off the front of `buf`: [fields, rest]. */
 function header(buf, count) {
@@ -317,7 +349,7 @@ export async function scanWorktree(place, { maxDiffBytes }) {
   let r;
   try {
     r = await call(place, ['sh', '-c', SCAN, 'sh', place.path, id, String(maxDiffBytes), String(cap)], 'sh script',
-      { ok: [0, PATH_MISSING, 5, 6, 7, 9], maxBuffer: cap, bytes: true });
+      { ok: [0, PATH_MISSING, 5, 6, 7, 9, INDEX_ODD], maxBuffer: cap, bytes: true });
   } catch (e) {
     // 3, 4 and 8 end before the dir exists or with the trap removing it; anything else (the exec failed, an unknown
     // exit) leaves the dir's fate unknown, so it is removed by id.
@@ -327,6 +359,7 @@ export async function scanWorktree(place, { maxDiffBytes }) {
   }
   if (r.code !== 0 && r.stderr.includes(LEFT_MARK)) warnLeft(place, `cr-index-${id}`);
   if (r.code === PATH_MISSING) throw new Refusal('CHECKOUT_GONE', `${place.path} no longer exists`);
+  if (r.code === INDEX_ODD) throw indexUnreadable(place.path);
   if (TEMP_TEXT[r.code]) throw new Refusal('TEMP_UNUSABLE', TEMP_TEXT[r.code](place));
   if (r.code === 9) throw new Refusal('DIFF_TOO_LARGE', 'output exceeds the size limit');
   // The script's trap is disarmed once it succeeds: from here the dir is ours, so any failure to read its output removes it.
@@ -352,11 +385,11 @@ export async function scanWorktree(place, { maxDiffBytes }) {
  * then removes the private dir; when it fails, the caller removes it (`discardTemp`). Resolves {restage: [meta], untracked: [meta], prefetch: [null | 'lazy' | content],
  * tracked (the redone diff, '' when nothing was staged), untrackedDiff}.
  */
-export async function finishWorktree(place, { dir, objects, head, maxFileBytes, maxDiffBytes, restage, untracked, prefetch }) {
+export async function finishWorktree(place, { dir, objects, head, maxFileBytes, maxDiffBytes, restage, listed, maxUnlisted, untracked, prefetch }) {
   const cap = outputCap(maxDiffBytes);
   const items = prefetch.map(({ side, path }) => `${side === 'old' ? 'o' : 'n'}${path}`);
   const args = [dir, cQuote(objects), head, String(maxFileBytes), String(Math.floor(maxDiffBytes / 3)), String(maxDiffBytes), String(cap),
-    String(restage.length), String(untracked.length), ...restage, ...untracked, ...items];
+    String(restage.length), String(untracked.length), String(listed), String(maxUnlisted), ...restage, ...untracked, ...items];
   const r = await call(place, ['sh', '-c', FINISH, 'sh', place.path, ...args], 'sh script', { ok: [0, 6, 9, DIR_LEFT], maxBuffer: cap, bytes: true });
   if (r.code === DIR_LEFT) warnLeft(place, dir); // the diff succeeded: it is answered
   else if (r.code !== 0) {
@@ -464,8 +497,11 @@ function parseStatus(text) {
   return { head, branch, dirty };
 }
 
-/** {head, branch, dirty} from one `git status`. */
-export const statusOf = async (place) => parseStatus((await read(place, STATUS_ARGS)).stdout);
+/** {head, branch, dirty} from one `git status` (null when the checkout is gone). */
+export const statusOf = async (place) => (await probe(place, { path: place.path, status: true })).status;
+
+/** The refusals of a status probe that a read degrades on. */
+export const PROBE_UNREADABLE = ['INDEX_UNREADABLE', ...UNREACHABLE];
 
 // Read-only. $1 the checkout, $2 the main checkout (either may be ''), $3 '1' for status, $4 a commit to test for being an
 // ancestor of HEAD (or ''), then shas. Enters the first that exists (exit PATH_MISSING: neither), prints
@@ -484,7 +520,7 @@ if [ -n "$anc" ] && [ "$w" = checkout ]; then
 fi
 printf '%s\\0%s\\0%s\\0' "$w" "$m" "$a"
 [ "$st" = 1 ] && [ "$w" = checkout ] || exit 0
-${GIT} ${STATUS_ARGS.join(' ')} || exit 8`;
+${GIT} ${STATUS_ARGS.join(' ')} || ${INDEX_OR_FAIL}`;
 
 /**
  * One call on `place`'s system: where a checkout is (`path`, else `mainPath`; '' = none), the first of `shas` missing
@@ -493,8 +529,9 @@ ${GIT} ${STATUS_ARGS.join(' ')} || exit 8`;
  * Resolves {where: 'checkout'|'main'|null, missing: sha|null, status: {head, branch, dirty}|null, rewritten: true|false|null}.
  */
 export async function probe(place, { path, mainPath = '', status = false, shas = [], ancestorOf = '' }) {
-  const r = await call(place, ['sh', '-c', PROBE, 'sh', path ?? '', mainPath ?? '', status ? '1' : '0', ancestorOf ?? '', ...new Set(shas)], 'sh script', { ok: [0, PATH_MISSING], readOnly: true });
+  const r = await call(place, ['sh', '-c', PROBE, 'sh', path ?? '', mainPath ?? '', status ? '1' : '0', ancestorOf ?? '', ...new Set(shas)], 'sh script', { ok: [0, PATH_MISSING, INDEX_ODD], readOnly: true });
   if (r.code === PATH_MISSING) return { where: null, missing: null, status: null, rewritten: null };
+  if (r.code === INDEX_ODD) throw indexUnreadable(path);
   const [where, missing, anc] = r.stdout.split('\0', 3);
   const rest = r.stdout.slice(where.length + missing.length + anc.length + 3);
   return {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { world, editLines } from './_world.js';
 import { bindRepo } from './_git.js';
 import { tempStore } from './_store.js';
@@ -409,4 +410,16 @@ test('PATCH a thread: closed closes an outdated thread, status on it is refused'
   const closed = (await req('PATCH', url, { closed: true })).body.thread;
   assert.deepEqual([closed.status, closed.closed], ['outdated', { by: { kind: 'human' }, disposition: null }]);
   assert.equal((await req('PATCH', url, { closed: false })).body.thread.closed, null);
+});
+
+test('a checkout whose index git cannot read answers 409 INDEX_UNREADABLE on the picker and on refresh', async () => {
+  // Invariant: INDEX_UNREADABLE is a 409 on a route, never a 500.
+  const { review } = await openReview();
+  const worktree = w.cc.state.worktrees.app[0].worktreePath;
+  const index = execFileSync('git', ['-C', worktree, 'rev-parse', '--git-path', 'index'], { encoding: 'utf8' }).trim();
+  fs.writeFileSync(path.resolve(worktree, index), 'junk'.repeat(64));
+  for (const [method, url] of [['GET', '/checkout?project=app&worktree=feature'], ['POST', `/reviews/${review.id}/refresh`]]) {
+    const res = await req(method, url, method === 'POST' ? {} : undefined);
+    assert.deepEqual([res.status, res.body.code], [409, 'INDEX_UNREADABLE'], url);
+  }
 });

@@ -133,7 +133,7 @@ export function makeEnv(review, scope = lookupScope()) {
   return env;
 }
 
-const UNREADABLE = ['CHECKOUT_GONE', 'SNAPSHOT_GONE', 'TEMP_UNUSABLE', ...UNREACHABLE];
+const UNREADABLE = ['CHECKOUT_GONE', 'SNAPSHOT_GONE', 'TEMP_UNUSABLE', 'INDEX_UNREADABLE', ...UNREACHABLE];
 
 // An uncommitted review's threads follow the live working tree; an unreadable tree leaves them untouched.
 async function sweep(review, env) {

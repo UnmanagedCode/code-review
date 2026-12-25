@@ -18,7 +18,7 @@ import { followedView, planBase, remapBase } from './syncFollow.js';
 
 const KINDS = ['range', 'commit', 'uncommitted'];
 const VERDICTS = ['pending', 'accepted', 'rejected'];
-const UNREADABLE = ['CHECKOUT_GONE', 'SNAPSHOT_GONE', 'DIFF_TOO_LARGE', 'TEMP_UNUSABLE', ...UNREACHABLE];
+const UNREADABLE = ['CHECKOUT_GONE', 'SNAPSHOT_GONE', 'DIFF_TOO_LARGE', 'TEMP_UNUSABLE', 'INDEX_UNREADABLE', ...UNREACHABLE];
 const now = () => new Date().toISOString();
 
 const invalid = (reason) => new Refusal('INVALID_ARGUMENT', reason);
@@ -57,12 +57,12 @@ export async function summaryOf(review, env) {
     const files = await env.snapshot().then((s) => s.files, unreadable(UNREADABLE));
     return summarize(review, files, { headMoved: false, dirty: false, checkoutGone: snapshotError === 'CHECKOUT_GONE', snapshotError, groups: groupCounts(review, files) });
   }
-  const p = await env.probe({ status: true }).catch(unreadable(UNREACHABLE));
+  const p = await env.probe({ status: true }).catch(unreadable(git.PROBE_UNREADABLE));
   const files = p && (await env.snapshot().then((s) => s.files, unreadable(UNREADABLE)));
   let headMoved = false;
   let dirty = false;
   if (p?.where === 'checkout') {
-    const st = p.status ?? (await git.statusOf((await env.checkout()).place).catch(unreadable(UNREACHABLE)));
+    const st = p.status ?? (await git.statusOf((await env.checkout()).place).catch(unreadable(git.PROBE_UNREADABLE)));
     dirty = st?.dirty ?? false;
     if (st && review.kind === 'range') headMoved = st.head !== currentRound(review).headSha;
   }

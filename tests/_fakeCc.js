@@ -188,6 +188,9 @@ export async function fakeCc(fixture = {}) {
     res.statusCode = 404; res.end('{}');
   });
   server.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); });
+  // Never drop an idle connection: a test that blocks the event loop with sync git would otherwise meet a reset on its
+  // next call, which a side-effecting exec does not retry.
+  server.keepAliveTimeout = 0;
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const prev = process.env.CONDUCTOR_URL;
   const prevRetry = process.env.CODE_REVIEW_CC_RETRY_MS;

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { world, editLines } from './_world.js';
 import { lines, makeRepo } from './_git.js';
 import { tempStore } from './_store.js';
@@ -137,6 +138,81 @@ for (const where of ['main', 'worktree']) {
     assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
   });
 }
+
+for (const where of ['main', 'worktree']) {
+  for (const via of ['.git/hooks', 'core.hooksPath']) {
+    test(`no read runs the repository's post-index-change hook, installed in ${via}, on the ${where} checkout`, async () => {
+      // Invariant: reads write the private index only and run no hook of the repo's: a post-index-change hook that writes into the checkout never fires.
+      w = await world();
+      w.session('s-agent');
+      const co = where === 'main' ? w.repo : w.addWorktree();
+      const worktree = where === 'main' ? null : 'feature';
+      dirty(co); // a stat-dirty file and an `rm --cached` path: the private index is refreshed and restaged
+      const hooks = via === '.git/hooks' ? path.join(w.repo.dir, '.git', 'hooks') : path.join(path.dirname(w.repo.dir), 'hooks');
+      const ran = path.join(co.dir, 'hook-ran');
+      fs.mkdirSync(hooks, { recursive: true });
+      fs.writeFileSync(path.join(hooks, 'post-index-change'), `#!/bin/sh\necho ran >> '${ran}'\n`, { mode: 0o755 });
+      if (via === 'core.hooksPath') w.repo.git('config', 'core.hooksPath', hooks);
+      co.git('update-index', '--force-write-index');
+      assert.ok(fs.existsSync(ran), 'the hook is live for a write of the index');
+      fs.rmSync(ran);
+      const roots = [w.repo.dir, ...(where === 'worktree' ? [co.dir] : [])];
+      const before = roots.map(treeSig);
+
+      const { review } = await call('POST', '/reviews', { project: 'app', worktree, kind: 'uncommitted' });
+      await call('GET', `/reviews/${review.id}`);
+      await call('GET', `/reviews/${review.id}/diff`);
+      await call('GET', '/reviews?project=app');
+      await call('GET', `/checkout?project=app${worktree ? `&worktree=${worktree}` : ''}`);
+
+      assert.equal(fs.existsSync(ran), false, 'the hook did not run');
+      assert.deepEqual(roots.map(treeSig), before);
+    });
+  }
+}
+
+/** Rewrites `co`'s HEAD commit as one carrying a signature header; returns its sha. */
+function signHead(co) {
+  const signature = 'gpgsig -----BEGIN PGP SIGNATURE-----\n \n c2ln\n -----END PGP SIGNATURE-----';
+  const commit = execFileSync('git', ['-C', co.dir, 'cat-file', 'commit', 'HEAD'], { encoding: 'utf8' }).replace('\n\n', `\n${signature}\n\n`);
+  const sha = execFileSync('git', ['-C', co.dir, 'hash-object', '-t', 'commit', '-w', '--stdin'], { input: commit, encoding: 'utf8' }).trim();
+  co.git('reset', '-q', '--soft', sha);
+  return sha;
+}
+
+test('no read runs the program the repository\'s config names for checking signatures: commit lists and the reads that follow a rebase', async () => {
+  // Invariant: log.showSignature and gpg.program in a reviewed repo's config run nothing: not over the commit list, the
+  // commit picker or one commit, nor over the patch ids a follow reads from a signed base and range.
+  w = await world();
+  w.session('s-agent');
+  const co = w.addWorktree();
+  co.commit({ 'a.js': editLines({ 2: 'two' }) }, 'c1');
+  const signedBase = signHead(co);
+  co.commit({ 'n.js': 'n1\n' }, 'c2');
+  const { review } = await call('POST', '/reviews', { project: 'app', worktree: 'feature', base: signedBase });
+  w.repo.commit({ 'up.txt': 'upstream\n' });
+  co.git('rebase', '-q', 'main');
+  const signedHead = signHead(co);
+  const ran = path.join(co.dir, 'gpg-ran');
+  const gpg = path.join(path.dirname(w.repo.dir), 'gpg');
+  fs.writeFileSync(gpg, `#!/bin/sh\necho ran >> '${ran}'\nexit 1\n`, { mode: 0o755 });
+  w.repo.git('config', 'gpg.program', gpg);
+  w.repo.git('config', 'log.showSignature', 'true');
+  co.git('log', '-1');
+  assert.ok(fs.existsSync(ran), 'the program is live for a plain log of a signed commit');
+  fs.rmSync(ran);
+  const roots = [w.repo.dir, co.dir];
+  const before = roots.map(treeSig);
+
+  const got = await call('GET', `/reviews/${review.id}`);
+  assert.deepEqual([got.review.round, got.review.synced?.auto], [2, true], 'the follow read the signed base\'s patch id');
+  await call('GET', `/reviews/${review.id}/commits`);
+  await call('GET', '/checkout/commits?project=app&worktree=feature');
+  await call('GET', `/checkout/commit?project=app&worktree=feature&ref=${signedHead}`);
+
+  assert.equal(fs.existsSync(ran), false, 'the program did not run');
+  assert.deepEqual(roots.map(treeSig), before);
+});
 
 for (const [packed, hostile] of [[false, false], [true, false], [false, true], [true, true]]) {
   test(`reading an uncommitted review with an unchanged restaged path (rm --cached, file byte-identical) leaves .git untouched, its blob ${packed ? 'packed' : 'loose'}${hostile ? ', with git location variables in the target\'s environment' : ''}`, async () => {

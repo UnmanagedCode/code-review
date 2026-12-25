@@ -139,7 +139,7 @@ export async function followedView(id, fn, scope = lookupScope()) {
   const env = makeEnv(review, scope);
   let p;
   try { p = await env.probe({ status: true }); } catch (e) {
-    if (e instanceof Refusal && UNREACHABLE.includes(e.code)) return fn(review, env); // the summary degrades it
+    if (e instanceof Refusal && git.PROBE_UNREADABLE.includes(e.code)) return fn(review, env); // the summary degrades it
     throw e;
   }
   const head = p.where === 'checkout' ? p.status?.head : null;

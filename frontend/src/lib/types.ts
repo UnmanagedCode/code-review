@@ -135,7 +135,7 @@ export interface ReviewSummary {
   followBlocked: { code: FollowBlockedCode; reason: string; headSha: string } | null;
   /** The current round's `sync` with its counts, when the round came from following a history rewrite. */
   synced: ({ round: number; auto: boolean; baseRemapped: BaseRemap | null; notFollowed: NotFollowed | null } & MoveCounts) | null;
-  snapshotError?: 'CHECKOUT_GONE' | 'SNAPSHOT_GONE' | 'DIFF_TOO_LARGE' | 'SYSTEM_UNREACHABLE' | 'GIT_TIMEOUT' | 'GIT_UNAVAILABLE' | 'TEMP_UNUSABLE';
+  snapshotError?: 'CHECKOUT_GONE' | 'SNAPSHOT_GONE' | 'DIFF_TOO_LARGE' | 'SYSTEM_UNREACHABLE' | 'GIT_TIMEOUT' | 'GIT_UNAVAILABLE' | 'TEMP_UNUSABLE' | 'INDEX_UNREADABLE';
 }
 
 /** Whose move an open review waits on: 'agent' = waiting on the agent, 'human' = your turn (docs/protocol.md → InboxItem). */

@@ -9,7 +9,7 @@ import { fakeCc } from './_fakeCc.js';
 import { resolveTarget, buildSnapshot } from '../src/snapshot.js';
 import { parseDiff } from '../src/diff.js';
 import { attempt } from '../src/refusals.js';
-import { statusOf, commitLog, removeTemp, sizes, objectsExist, DIFF_FLAGS, ARGV_BUDGET } from '../src/git.js';
+import { statusOf, commitLog, removeTemp, sizes, objectsExist, DIFF_FLAGS, ARGV_BUDGET, MAX_UNLISTED_RESTAGE } from '../src/git.js';
 
 let cc;
 before(async () => { cc = await fakeCc(); });
@@ -358,7 +358,7 @@ test('untracked files are chunked by summed size: a chunk closes before it passe
   // not (1200), so it and every later one go to the batched untracked diff, chunked by the same budget.
   const { snap } = await snapOf(r, 'uncommitted', {}, { maxDiffBytes: 3000 });
   const [finish] = cc.state.execCalls.filter(isFinish);
-  assert.deepEqual(finish.argv.slice(14), names, 'every untracked path went to the finishing call');
+  assert.deepEqual(finish.argv.slice(16), names, 'every untracked path went to the finishing call');
   const chunks = scriptCalls('--no-index').filter((b) => !isFinish(b)).map((b) => b.argv.slice(5));
   assert.deepEqual(chunks, [['s3.txt', 's4.txt'], ['s5.txt']]);
   assert.deepEqual(snap.files.map((f) => [f.path, f.additions]), names.map((n) => [n, 1]));
@@ -375,6 +375,29 @@ test('250 untracked files cost two exec calls in all, and parse the same as one 
     try { return execFileSync('git', ['-C', r.dir, ...DIFF_FLAGS, '--no-index', '--', '/dev/null', n], { encoding: 'utf8' }); } catch (e) { return e.stdout; }
   }).join('');
   assert.deepEqual(snap.files, parseDiff(perFile));
+});
+
+test('a prefetched file over the size cap is never copied whole into the private dir, on either side, and lines() still returns all of it', async () => {
+  // Invariant: the finishing call writes at most cap + 1 bytes of a prefetched file to the target's disk; over the cap it is read lazily.
+  const r = repo();
+  const body = lines(20000, 'long-line-');
+  r.commit({ 'big.txt': body });
+  r.write('big.txt', `${body}more\n`);
+  const tmp = pinTmp();
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-bin-'));
+  repos.push({ cleanup: () => fs.rmSync(bin, { recursive: true, force: true }) });
+  const real = execFileSync('sh', ['-c', 'command -v wc'], { encoding: 'utf8' }).trim();
+  const log = path.join(bin, 'sizes');
+  // Every size the scripts measure, the copy of a prefetched file among them.
+  fs.writeFileSync(path.join(bin, 'wc'), `#!/bin/sh\nn=$('${real}' "$@") || exit\necho "$n" >> '${log}'\necho "$n"\n`, { mode: 0o755 });
+  cc.state.execEnv = { TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}` };
+  const snap = await buildSnapshot({
+    kind: 'uncommitted', checkout: localPlace(r.dir), limits: { maxFileBytes: 1000 },
+    prefetch: [{ side: 'old', file: 'big.txt' }, { side: 'new', file: 'big.txt' }],
+  });
+  const measured = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(Number);
+  assert.equal(Math.max(...measured), 1001, `measured ${measured}`);
+  assert.deepEqual([(await snap.lines('old', 'big.txt')).length, (await snap.lines('new', 'big.txt')).length], [20000, 20001]);
 });
 
 test('commitLog lists newest first and flags merge commits', async () => {
@@ -434,6 +457,175 @@ test('uncommitted: a file removed from the index and edited on disk has one "mod
   assert.equal(snap.files.length, 1);
   assert.equal(snap.files[0].status, 'modified');
   assert.deepEqual(snap.files[0].hunks[0].lines.filter((l) => l.t !== 'ctx').map((l) => l.text), ['two', 'TWO']);
+});
+
+test('uncommitted: a path removed with rm --cached and now ignored is compared with what is on disk; a git rm path stays deleted', async () => {
+  // Invariant: a path HEAD has and the index lacks is restaged when it is on disk, listed as untracked or not.
+  const r = repo();
+  r.commit({ 'edited.txt': 'one\n', 'same.txt': 's\n', 'removed.txt': 'r\n' });
+  r.commit({ '.gitignore': 'edited.txt\nsame.txt\n' });
+  r.git('rm', '--cached', '-q', 'edited.txt', 'same.txt');
+  r.git('rm', '-q', 'removed.txt');
+  r.write('edited.txt', 'two\n');
+  const before = gitDirSig(r.dir);
+  const { snap } = await snapOf(r, 'uncommitted');
+  assert.deepEqual(snap.files.map((f) => [f.path, f.status]).sort(), [['edited.txt', 'modified'], ['removed.txt', 'deleted']]);
+  assert.equal(cc.state.execCalls.length, 2);
+  assert.deepEqual(gitDirSig(r.dir), before);
+});
+
+for (const ignored of [false, true]) {
+  test(`uncommitted: a deleted path that something else now stands at stays deleted, ${ignored ? 'the replacement ignored' : 'the replacement not ignored'}`, async () => {
+    // Invariant: only a file or symlink reached through real directories of this checkout is restaged: not a directory,
+    // nothing behind a symlinked parent (which is never read), nothing inside a submodule; a type change keeps both entries.
+    const big = 'x'.repeat(50) + '\n';
+    const entries = async (r) => (await snapOf(r, 'uncommitted', {}, { maxFileBytes: 10 })).snap.files
+      .map((f) => [f.path, f.status, Boolean(f.tooLarge)]).sort();
+    const exclude = (r, p) => { if (ignored) fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), `${p}\n`); };
+
+    const dir = repo();
+    dir.commit({ 'x': 'one\n' });
+    dir.remove('x');
+    dir.write('x/inner', 'i\n');
+    exclude(dir, 'x');
+    assert.deepEqual(await entries(dir), [['x', 'deleted', false], ...(ignored ? [] : [['x/inner', 'added', false]])]);
+
+    const linked = repo();
+    linked.commit({ 'd/f.txt': 'one\n' });
+    const outside = path.join(path.dirname(linked.dir), 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'f.txt'), big);
+    linked.remove('d');
+    fs.symlinkSync('../outside', path.join(linked.dir, 'd'));
+    exclude(linked, 'd');
+    // The untracked link `d` itself is left aside: only what lies behind it is at stake.
+    assert.deepEqual((await entries(linked)).filter(([p]) => p !== 'd'), [['d/f.txt', 'deleted', false]]);
+
+    const module = repo();
+    module.commit({ 's/a.txt': 'one\n' });
+    module.git('rm', '-r', '-q', '--cached', 's');
+    module.remove('s/a.txt');
+    git(path.join(module.dir, 's'), 'init', '-q');
+    fs.writeFileSync(path.join(module.dir, 's', 'a.txt'), big);
+    git(path.join(module.dir, 's'), 'add', 'a.txt');
+    git(path.join(module.dir, 's'), 'commit', '-q', '-m', 'sub');
+    module.git('add', 's');
+    exclude(module, 's');
+    assert.deepEqual(await entries(module), [['s', 'added', false], ['s/a.txt', 'deleted', false]]);
+
+    const typed = repo();
+    fs.symlinkSync('nowhere', path.join(typed.dir, 't'));
+    typed.commit({});
+    typed.remove('t');
+    typed.write('t', big);
+    typed.git('add', 't');
+    exclude(typed, 't');
+    assert.deepEqual(await entries(typed), [['t', 'added', false], ['t', 'deleted', false]]);
+  });
+}
+
+/** Writes a tree object from raw entries ([mode, name, sha]), skipping every check git makes on entry names. */
+const rawTree = (r, entries) => execFileSync('git', ['-C', r.dir, 'hash-object', '-t', 'tree', '-w', '--literally', '--stdin'], {
+  input: Buffer.concat(entries.map(([mode, name, sha]) => Buffer.concat([Buffer.from(`${mode} ${name}\0`), Buffer.from(sha, 'hex')]))),
+  encoding: 'utf8',
+}).trim();
+
+test('uncommitted: a HEAD tree naming paths outside the checkout or inside its git dir reads none of them; they stay deleted', async () => {
+  // Invariant: no restage candidate is read outside the checkout or inside its git dir (neither sized nor shown to a
+  // filter): a `.`, `..`, `.git` or absolute path stays a plain deletion, whatever is on disk there.
+  const r = repo();
+  r.commit({ 'a.txt': 'a\n' });
+  const parent = path.dirname(r.dir);
+  fs.writeFileSync(path.join(parent, 'x'), 'OUTSIDE-SECRET\n');
+  const absolute = path.join(parent, 'abs');
+  fs.writeFileSync(absolute, 'ABSOLUTE-SECRET\n');
+  const blob = execFileSync('git', ['-C', r.dir, 'hash-object', '-w', '--stdin'], { input: 'old\n', encoding: 'utf8' }).trim();
+  r.write('dot', 'DOT-SECRET\n'); // what `./dot` would reach, ignored so it has no entry of its own
+  fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), '/dot\n');
+  const own = r.git('ls-tree', 'HEAD').match(/blob ([0-9a-f]+)\ta\.txt/)[1];
+  const tree = rawTree(r, [
+    ['100644', absolute, blob],
+    ['40000', '.', rawTree(r, [['100644', 'dot', blob]])],
+    ['40000', '..', rawTree(r, [['100644', 'x', blob]])],
+    ['40000', '.git', rawTree(r, [['100644', 'config', blob]])],
+    ['100644', 'a.txt', own],
+  ]);
+  r.git('update-ref', 'HEAD', r.git('commit-tree', tree, '-m', 'crafted'));
+  const seen = path.join(parent, 'filtered');
+  r.git('config', 'filter.spy.clean', `tee -a '${seen}'`);
+  fs.writeFileSync(path.join(r.dir, '.git', 'info', 'attributes'), '* filter=spy\n');
+  for (const maxFileBytes of [3, 100000]) {
+    const { snap } = await snapOf(r, 'uncommitted', {}, { maxFileBytes });
+    assert.deepEqual(snap.files.map((f) => [f.path, f.status, Boolean(f.tooLarge)]).sort(),
+      [['../x', 'deleted', false], ['./dot', 'deleted', false], ['.git/config', 'deleted', false], [absolute.slice(1), 'deleted', false]].sort(), `cap ${maxFileBytes}`);
+  }
+  const filtered = fs.existsSync(seen) ? fs.readFileSync(seen, 'utf8') : '';
+  assert.equal(/SECRET|repositoryformatversion/.test(filtered), false, filtered);
+});
+
+test('uncommitted: restaging hands a clean filter the path `git add` would, with no `./` before it', async () => {
+  // Invariant: a restaged path is filtered under its own name (`%f`): a required filter that knows only that name still
+  // accepts it, so an unchanged file has no entry.
+  const r = repo();
+  r.git('config', 'filter.named.clean', 'case %f in sub/f.txt) cat ;; *) exit 1 ;; esac');
+  r.git('config', 'filter.named.required', 'true');
+  r.commit({ '.gitattributes': 'sub/f.txt filter=named\n', 'sub/f.txt': 'same\n' });
+  r.git('rm', '--cached', '-q', 'sub/f.txt');
+  assert.deepEqual(paths((await snapOf(r, 'uncommitted')).snap), []);
+});
+
+const statuses = (snap, prefix) => snap.files.filter((f) => f.path.startsWith(prefix)).map((f) => f.status);
+
+test('uncommitted: of many ignored rm --cached paths only MAX_UNLISTED_RESTAGE are restaged; the rest stay deleted', async (t) => {
+  // Invariant: the paths restaged without being listed untracked are capped (each costs git processes), and a capped read says so.
+  const r = repo();
+  const names = Array.from({ length: MAX_UNLISTED_RESTAGE + 5 }, (_, i) => `big/${String(i).padStart(4, '0')}.txt`);
+  r.commit(Object.fromEntries(names.map((n) => [n, 'one\n'])));
+  r.git('rm', '-r', '-q', '--cached', 'big');
+  fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), 'big/\n');
+  for (const n of names) r.write(n, 'two\n');
+  const warn = t.mock.method(console, 'warn', () => {});
+  const { snap } = await snapOf(r, 'uncommitted');
+  assert.deepEqual(statuses(snap, 'big/'), [...Array(MAX_UNLISTED_RESTAGE).fill('modified'), ...Array(5).fill('deleted')]);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /\b5\b/);
+});
+
+test('uncommitted: the restage cap counts neither plain deletions nor paths listed untracked', async (t) => {
+  // Invariant: only a path that is on disk and not listed untracked uses up the cap, so deletions never push one past it.
+  const r = repo();
+  const gone = ['a1', 'a2', 'a3'];
+  const listed = ['l1', 'l2', 'l3'];
+  const ignored = ['z1', 'z2', 'z3'];
+  r.commit(Object.fromEntries([...gone, ...listed, ...ignored].map((n) => [n, 'one\n'])));
+  for (const n of gone) r.remove(n);
+  r.git('rm', '-q', '--cached', ...listed, ...ignored);
+  fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), 'z*\n');
+  for (const n of [...listed, ...ignored]) r.write(n, 'two\n');
+  t.mock.method(console, 'warn', () => {});
+  const { snap } = await snapOf(r, 'uncommitted', {}, { maxUnlistedRestage: 2 });
+  assert.deepEqual(statuses(snap, 'a'), ['deleted', 'deleted', 'deleted']);
+  assert.deepEqual(statuses(snap, 'l'), ['modified', 'modified', 'modified']);
+  assert.deepEqual(statuses(snap, 'z'), ['modified', 'modified', 'deleted']);
+});
+
+test('uncommitted: past the argument budget the remaining restage candidates stay deleted, and the read succeeds', async () => {
+  // Invariant: the paths handed to the finishing call to restage stay within ARGV_BUDGET; candidates past it are plain deletions.
+  const r = repo();
+  const many = Array.from({ length: 1100 }, (_, i) => `m/${String(i).padStart(4, '0')}-${'n'.repeat(240)}.txt`);
+  r.commit(Object.fromEntries(['a-early', ...many, 'z-late'].map((n) => [n, 'one\n'])));
+  r.git('rm', '-q', '--cached', 'a-early', 'z-late');
+  fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), 'a-early\nz-late\n');
+  r.write('a-early', 'two\n');
+  r.write('z-late', 'two\n');
+  r.remove('m');
+  const { snap } = await snapOf(r, 'uncommitted');
+  const [finish] = cc.state.execCalls.filter(isFinish);
+  const restaged = finish.argv.slice(16);
+  assert.ok(restaged.length > 0 && restaged.length < many.length + 2, `${restaged.length} candidates passed`);
+  assert.ok(restaged.reduce((n, p) => n + Buffer.byteLength(p) + 1, 0) <= ARGV_BUDGET);
+  assert.equal(snap.files.length, many.length + 2);
+  assert.deepEqual(snap.files.filter((f) => f.status !== 'deleted').map((f) => [f.path, f.status]), [['a-early', 'modified']]);
 });
 
 test('uncommitted: a path appears once even when other files are deleted, added and untracked at the same time', async () => {
@@ -579,14 +771,104 @@ test('a TMPDIR containing a newline or a carriage return is refused TEMP_UNUSABL
   }
 });
 
+test('a symlinked index is refused INDEX_UNREADABLE, never followed into the private dir', async () => {
+  // Invariant: SCAN copies only a regular index file; a symlinked one is refused and no private dir is left.
+  const r = repo();
+  r.commit({ 'a.txt': 'a\n' });
+  const index = path.join(r.dir, '.git', 'index');
+  const elsewhere = path.join(path.dirname(r.dir), 'index-elsewhere');
+  fs.renameSync(index, elsewhere);
+  fs.symlinkSync(elsewhere, index);
+  const tmp = pinTmp();
+  const res = await attempt(() => snapOf(r, 'uncommitted'));
+  assert.equal(res.code, 'INDEX_UNREADABLE');
+  assert.equal(res.reason.includes(tmp), false);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+});
+
+test('a FIFO index is refused INDEX_UNREADABLE without being opened', async () => {
+  // Invariant: SCAN opens no index that is not a regular file, so a FIFO there cannot stall a read until the exec timeout.
+  const r = repo();
+  r.commit({ 'a.txt': 'a\n' });
+  const index = path.join(r.dir, '.git', 'index');
+  fs.rmSync(index);
+  execFileSync('mkfifo', [index]);
+  const tmp = pinTmp();
+  const prev = process.env.CODE_REVIEW_GIT_TIMEOUT_MS;
+  process.env.CODE_REVIEW_GIT_TIMEOUT_MS = '2000';
+  try {
+    assert.equal((await attempt(() => snapOf(r, 'uncommitted'))).code, 'INDEX_UNREADABLE');
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  } finally {
+    if (prev === undefined) delete process.env.CODE_REVIEW_GIT_TIMEOUT_MS; else process.env.CODE_REVIEW_GIT_TIMEOUT_MS = prev;
+    // A process still blocked opening the FIFO for reading gets a writer, then EOF; ENXIO: none is.
+    try { fs.closeSync(fs.openSync(index, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK)); } catch (e) { if (e.code !== 'ENXIO') throw e; }
+  }
+});
+
+for (const [what, damage] of [
+  ['a split index whose shared index file is missing', (dir, shared) => fs.rmSync(shared)],
+  ['a split index whose shared index file is damaged', (dir, shared) => { fs.rmSync(shared); fs.writeFileSync(shared, 'junk'.repeat(64)); }],
+  ['a damaged unsplit index', (dir) => fs.writeFileSync(path.join(dir, '.git', 'index'), 'junk'.repeat(64))],
+  ['an empty index', (dir) => fs.writeFileSync(path.join(dir, '.git', 'index'), '')],
+]) {
+  test(`${what} refuses INDEX_UNREADABLE from a snapshot and a status, naming no temp path`, async () => {
+    // Invariant: an index git cannot read is the refusal INDEX_UNREADABLE, never a plain Error, and leaves no private dir.
+    const r = repo();
+    r.commit({ 'a.txt': 'a\n' });
+    let shared = null;
+    if (what.startsWith('a split')) {
+      r.git('update-index', '--split-index');
+      shared = path.join(r.dir, '.git', fs.readdirSync(path.join(r.dir, '.git')).find((n) => n.startsWith('sharedindex.')));
+    }
+    damage(r.dir, shared);
+    const tmp = pinTmp();
+    for (const read of [() => snapOf(r, 'uncommitted'), () => statusOf(localPlace(r.dir))]) {
+      const res = await attempt(read);
+      assert.equal(res.code, 'INDEX_UNREADABLE');
+      assert.equal(res.reason.includes(tmp) || res.reason.includes('cr-index-'), false, res.reason);
+    }
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  });
+}
+
+test('a git command failing on a readable index stays a loud plain Error, never INDEX_UNREADABLE', async () => {
+  // Invariant: INDEX_UNREADABLE is answered only when git cannot read the index at all; any other failure keeps its stderr.
+  const r = repo();
+  r.commit({ 'a.txt': 'a\n' });
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-bin-'));
+  repos.push({ cleanup: () => fs.rmSync(bin, { recursive: true, force: true }) });
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const tmp = pinTmp();
+  for (const [command, read] of [['diff', () => snapOf(r, 'uncommitted')], ['status', () => statusOf(localPlace(r.dir))]]) {
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfor a; do [ "$a" != ${command} ] || { echo "shim: no ${command}" >&2; exit 1; }; done\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    cc.state.execEnv = { TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}` };
+    await assert.rejects(read(), (e) => !e.code && e.message.includes(`shim: no ${command}`));
+  }
+  assert.deepEqual(fs.readdirSync(tmp), []);
+});
+
+for (const [why, refuse] of [
+  ['its ownership is dubious', () => ({ GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' })],
+  ['its config cannot be parsed', (dir) => { fs.appendFileSync(path.join(dir, '.git', 'config'), '[broken\n'); return {}; }],
+]) {
+  test(`a repository git refuses as a whole because ${why} is a loud plain Error, never INDEX_UNREADABLE`, async () => {
+    // Invariant: INDEX_UNREADABLE blames the index only when git can otherwise use the repository.
+    const r = repo();
+    r.commit({ 'a.txt': 'a\n' });
+    // No global or system config, so no `safe.directory` of the machine's lets the owner check pass.
+    cc.state.execEnv = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...refuse(r.dir) };
+    for (const read of [() => statusOf(localPlace(r.dir)), () => snapOf(r, 'uncommitted')]) {
+      await assert.rejects(read(), (e) => !e.code && /dubious ownership|bad config/.test(e.message));
+    }
+  });
+}
+
 test('a failure after the private dir is made (the index cannot be copied) removes it and refuses TEMP_UNUSABLE', async () => {
   const r = repo();
   r.commit({ 'a.txt': 'a\n' });
-  // An index that exists but is a directory: `cp` refuses it, deterministically and whatever the user's privileges.
-  const index = path.join(r.dir, '.git', 'index');
-  fs.rmSync(index);
-  fs.mkdirSync(index);
   const tmp = pinTmp();
+  failing('cp', tmp);
   const res = await attempt(() => buildSnapshot({ kind: 'uncommitted', checkout: localPlace(r.dir) }));
   assert.equal(res.code, 'TEMP_UNUSABLE');
   assert.match(res.reason, /copying the index failed/);
@@ -635,9 +917,9 @@ test('untracked paths past the argument budget are measured and diffed by the ba
   r.write(names.at(-1), 'x'.repeat(50));
   const { snap } = await snapOf(r, 'uncommitted', {}, { maxUntracked: 2000, maxFileBytes: 20 });
   const [finish] = cc.state.execCalls.filter(isFinish);
-  const passed = finish.argv.length - 14;
+  const passed = finish.argv.length - 16;
   assert.ok(passed > 0 && passed < names.length, `${passed} paths in the finishing call`);
-  assert.ok(finish.argv.slice(14).join('').length <= ARGV_BUDGET);
+  assert.ok(finish.argv.slice(16).join('').length <= ARGV_BUDGET);
   assert.equal(scriptCalls('ls -ldn').filter((b) => !isFinish(b)).length > 0, true, 'the rest were measured');
   const perFile = names.slice(0, -1).map((n) => {
     try { return execFileSync('git', ['-C', r.dir, ...DIFF_FLAGS, '--no-index', '--', '/dev/null', n], { encoding: 'utf8' }); } catch (e) { return e.stdout; }
@@ -790,18 +1072,18 @@ test('a scan that succeeded but whose output cannot be read leaves no private di
   }
 });
 
-/** Puts a failing `rm` first on the target's PATH, so a script's trap (and any argv `rm`) cannot remove the private dir. */
-const failingRm = (tmpdir) => {
+/** Puts a failing `tool` first on the target's PATH (`rm`: neither a script's trap nor an argv `rm` can remove the private dir). */
+const failing = (tool, tmpdir) => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-bin-'));
   repos.push({ cleanup: () => fs.rmSync(bin, { recursive: true, force: true }) });
-  fs.writeFileSync(path.join(bin, 'rm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, tool), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   cc.state.execEnv = { TMPDIR: tmpdir, PATH: `${bin}:${process.env.PATH}` };
 };
 
 test('a private dir a script\'s cleanup cannot remove is warned, naming it; a successful snapshot is still answered and a refusal keeps its code', async (t) => {
   // Invariant: FINISH's trap failing after success exits DIR_LEFT, which warns and keeps the result; SCAN's or FINISH's trap failing after a failure keeps the failure's code; every left dir is warned by name.
   const tmp = pinTmp();
-  failingRm(tmp);
+  failing('rm', tmp);
   const warn = t.mock.method(console, 'warn', () => {});
   const ok = repo();
   ok.commit({ 'a.txt': 'a\n' });

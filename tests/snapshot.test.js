@@ -532,7 +532,7 @@ const rawTree = (r, entries) => execFileSync('git', ['-C', r.dir, 'hash-object',
 
 test('uncommitted: a HEAD tree naming paths outside the checkout or inside its git dir reads none of them; they stay deleted', async () => {
   // Invariant: no restage candidate is read outside the checkout or inside its git dir (neither sized nor shown to a
-  // filter): a `..`, `.git` or absolute path stays a plain deletion, whatever is on disk there.
+  // filter): a `.`, `..`, `.git` or absolute path stays a plain deletion, whatever is on disk there.
   const r = repo();
   r.commit({ 'a.txt': 'a\n' });
   const parent = path.dirname(r.dir);
@@ -540,9 +540,12 @@ test('uncommitted: a HEAD tree naming paths outside the checkout or inside its g
   const absolute = path.join(parent, 'abs');
   fs.writeFileSync(absolute, 'ABSOLUTE-SECRET\n');
   const blob = execFileSync('git', ['-C', r.dir, 'hash-object', '-w', '--stdin'], { input: 'old\n', encoding: 'utf8' }).trim();
+  r.write('dot', 'DOT-SECRET\n'); // what `./dot` would reach, ignored so it has no entry of its own
+  fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), '/dot\n');
   const own = r.git('ls-tree', 'HEAD').match(/blob ([0-9a-f]+)\ta\.txt/)[1];
   const tree = rawTree(r, [
     ['100644', absolute, blob],
+    ['40000', '.', rawTree(r, [['100644', 'dot', blob]])],
     ['40000', '..', rawTree(r, [['100644', 'x', blob]])],
     ['40000', '.git', rawTree(r, [['100644', 'config', blob]])],
     ['100644', 'a.txt', own],
@@ -554,19 +557,21 @@ test('uncommitted: a HEAD tree naming paths outside the checkout or inside its g
   for (const maxFileBytes of [3, 100000]) {
     const { snap } = await snapOf(r, 'uncommitted', {}, { maxFileBytes });
     assert.deepEqual(snap.files.map((f) => [f.path, f.status, Boolean(f.tooLarge)]).sort(),
-      [['../x', 'deleted', false], ['.git/config', 'deleted', false], [absolute.slice(1), 'deleted', false]].sort(), `cap ${maxFileBytes}`);
+      [['../x', 'deleted', false], ['./dot', 'deleted', false], ['.git/config', 'deleted', false], [absolute.slice(1), 'deleted', false]].sort(), `cap ${maxFileBytes}`);
   }
   const filtered = fs.existsSync(seen) ? fs.readFileSync(seen, 'utf8') : '';
   assert.equal(/SECRET|repositoryformatversion/.test(filtered), false, filtered);
 });
 
-test('uncommitted: restaging applies the clean filter of a directory-scoped attribute pattern', async () => {
-  // Invariant: a restaged path is filtered by the attributes of its own path, as `git add` would filter it.
+test('uncommitted: restaging hands a clean filter the path `git add` would, with no `./` before it', async () => {
+  // Invariant: a restaged path is filtered under its own name (`%f`): a required filter that knows only that name still
+  // accepts it, so an unchanged file has no entry.
   const r = repo();
-  r.git('config', 'filter.up.clean', 'tr a-z A-Z');
-  r.commit({ '.gitattributes': 'sub/*.txt filter=up\n', 'sub/f.txt': 'same\n' });
+  r.git('config', 'filter.named.clean', 'case %f in sub/f.txt) cat ;; *) exit 1 ;; esac');
+  r.git('config', 'filter.named.required', 'true');
+  r.commit({ '.gitattributes': 'sub/f.txt filter=named\n', 'sub/f.txt': 'same\n' });
   r.git('rm', '--cached', '-q', 'sub/f.txt');
-  assert.deepEqual(paths((await snapOf(r, 'uncommitted')).snap), [], 'unchanged once filtered, so no entry');
+  assert.deepEqual(paths((await snapOf(r, 'uncommitted')).snap), []);
 });
 
 const statuses = (snap, prefix) => snap.files.filter((f) => f.path.startsWith(prefix)).map((f) => f.status);

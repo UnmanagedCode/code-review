@@ -5,7 +5,10 @@ import { Refusal } from './refusals.js';
 export const MAX_DIFF_BYTES = 64 * 1024 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_UNTRACKED_FILES = 500;
-/** Paths restaged without being listed untracked (ignored `rm --cached` paths): each costs git processes. */
+/**
+ * Cap on the restage paths not listed untracked (ignored `rm --cached` paths) that are found on disk, each costing git
+ * processes. One over the file size cap counts too, and is then tooLarge.
+ */
 export const MAX_UNLISTED_RESTAGE = 200;
 
 // Pinned so user git config (external diff, textconv, prefixes, relative paths) cannot change the parsed shape.
@@ -207,6 +210,7 @@ ondisk() {
 # The blob and mode \`update-index --add\` would record for $1 (whose \`ls -ldn\` line size() left in $l): a symlink's target
 # (unfiltered), else the file through its filters; 100755 when the owner may execute it and core.filemode holds. Written
 # with -w while the private object dir has no alternates, so it lands there and the real store is never asked (or freshened).
+# --path: a filter's %f gets the path as \`git add\` passes it, not the \`./\` form.
 blob() {
   case $l in
   l*) mode=120000; lt=$(readlink -- "./$1" && echo .) || return 1; lt=\${lt%.}; lt=\${lt%?}

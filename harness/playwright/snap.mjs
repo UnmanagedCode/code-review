@@ -1,6 +1,7 @@
 // Visual check of the UI: seeds one world (seed.mjs), then screenshots each screen in light and dark at desktop and
 // phone width, and fails on console errors other than the two host URLs that 404 outside cc.
 // Run: node harness/playwright/snap.mjs   (needs `npm install` first, for frontend/dist)
+import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -202,11 +203,12 @@ try {
         // Guided review: the pane's step list beside step 1 (a phone shows the step on its own, and its list on a screen of its own).
         const guidedStep = page.getByRole('heading', { name: 'Rename the starting values', level: 2 });
         await open(q({ worktree: 'guided', review: guided, view: 'guided', step: 'g1' }), guidedStep);
-        // A step's first file bar starts open and the rest collapsed; expand both so the screenshot shows the hunks (golden's fileBar / expandFile).
+        // A step's file bars start collapsed; expand both so the screenshot shows the hunks (golden's fileBar / expandFile).
         const fileBar = (path) => page.getByRole('region', { name: path }).getByRole('button', { name: new RegExp(`^${path.replace('.', '\\.')}`) });
         for (const path of ['g1.js', 'g2.js']) {
           const bar = fileBar(path);
-          if ((await bar.getAttribute('aria-expanded')) !== 'true') await bar.click();
+          assert.equal(await bar.getAttribute('aria-expanded'), 'false', `${path} starts collapsed`);
+          await bar.click();
           await page.getByRole('region', { name: path }).getByRole('grid').first().waitFor();
         }
         await shot('guided');

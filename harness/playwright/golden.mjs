@@ -1060,7 +1060,7 @@ try {
       await page.evaluate(() => document.querySelector('main').scrollTo(0, 0));
       await page.setViewportSize(size);
     };
-    // A step's first file bar starts open and the rest collapsed; this is the bar (a button inside the pinned heading) of `path`.
+    // A step's file bars start collapsed; this is the bar (a button inside the pinned heading) of `path`.
     const fileBar = (path) => page.getByRole('region', { name: path }).getByRole('button', { name: new RegExp(`^${path.replace('.', '\\.')}`) });
     const expandFile = async (path) => {
       const bar = fileBar(path);
@@ -1094,14 +1094,11 @@ try {
 
     // 3. Step 1 spans two files; Accept group accepts it and its hunks, which collapse.
     await step('Rename').click();
-    const g1 = page.getByRole('region', { name: 'g1.js' });
-    const g2 = page.getByRole('region', { name: 'g2.js' });
-    await fileBar('g1.js').waitFor();
-    assert.equal(await fileBar('g1.js').getAttribute('aria-expanded'), 'true', 'the first file starts open');
-    assert.equal(await fileBar('g2.js').getAttribute('aria-expanded'), 'false', 'the other files start collapsed');
-    await g1.getByRole('grid').first().waitFor();
+    await fileBar('g2.js').waitFor();
+    for (const path of ['g1.js', 'g2.js']) assert.equal(await fileBar(path).getAttribute('aria-expanded'), 'false', `${path} starts collapsed`);
     assert.match(await fileBar('g2.js').textContent(), /\d+ hunks? · \d+ pending/, 'a collapsed bar says what is inside');
-    await shot('21-3-step-first-open');
+    await shot('21-3-step-collapsed');
+    await expandFile('g1.js');
     await expandFile('g2.js');
     await shot('21-3-step-one');
     await scrollPastHeading('g1.js', '21-3-scrolled-heading');
@@ -1138,8 +1135,9 @@ try {
     await page.getByRole('button', { name: 'Next step' }).click();
     await page.getByRole('heading', { name: 'Other changes', level: 2 }).waitFor();
     assert.equal(await page.getByRole('group', { name: 'Group verdict' }).count(), 0, 'Other changes has no group verdict');
-    const otherFile = page.getByRole('region').filter({ has: page.getByRole('button', { expanded: true }) }).first();
-    await otherFile.getByRole('grid').first().waitFor();
+    const otherFile = page.getByRole('region', { name: 'g2.js' });
+    assert.equal(await fileBar('g2.js').getAttribute('aria-expanded'), 'false', 'a file opened in another step starts collapsed here');
+    await expandFile('g2.js');
     const pendingBefore = await otherFile.getByRole('button').first().textContent();
     assert.match(pendingBefore, /pending/, 'the bar counts what is still to decide');
     await page.getByRole('group', { name: 'Hunk verdict' }).first().getByRole('button', { name: 'Accept', exact: true }).click();
@@ -1174,7 +1172,7 @@ try {
     // Back to the step: the file you came from is still open.
     await step('Rename').click();
     await page.getByRole('heading', { name: 'Rename the starting values', level: 2 }).waitFor();
-    assert.equal(await fileBar('g1.js').getAttribute('aria-expanded'), 'true', 'the file stays open after Open in file and back');
+    for (const path of ['g1.js', 'g2.js']) assert.equal(await fileBar(path).getAttribute('aria-expanded'), 'true', `${path} stays open after Open in file and back`);
     // An explicit view=guided (a saved tab choice) survives Open in file; then back to where this visit was.
     await page.goto(gq({ view: 'guided', step: 'g1' }));
     await page.getByRole('heading', { name: 'Rename the starting values', level: 2 }).waitFor();
@@ -1234,9 +1232,13 @@ try {
     await shot('21-14-phone-steps');
     await step('Rename').click();
     await fileBar('g2.js').waitFor();
-    assert.equal(await fileBar('g1.js').getAttribute('aria-expanded'), 'true', 'the first file starts open on a phone too');
-    await shot('21-14-phone-step-first-open');
+    for (const path of ['g1.js', 'g2.js']) assert.equal(await fileBar(path).getAttribute('aria-expanded'), 'false', `${path} starts collapsed on a phone too`);
+    await shot('21-14-phone-step-collapsed');
+    await expandFile('g1.js');
     await expandFile('g2.js');
+    await page.getByRole('button', { name: 'Back to steps' }).click();
+    await step('Rename').click();
+    for (const path of ['g1.js', 'g2.js']) assert.equal(await fileBar(path).getAttribute('aria-expanded'), 'true', `${path} stays open after leaving and returning`);
     await scrollPastHeading('g1.js', '21-14-phone-scrolled-heading');
     await page.getByRole('button', { name: 'Accept group' }).click();
     await groupBar.getByText('✓ Accepted').waitFor();
@@ -2186,6 +2188,7 @@ try {
         assert.equal(await links.count(), 0, 'a deleted file has no link');
 
         await page.goto(q({ worktree: 'guided', review: guided, view: 'guided', step: 'g1' }));
+        for (const path of ['g1.js', 'g2.js']) await page.getByRole('region', { name: path }).getByRole('button', { name: new RegExp(`^${path.replace('.', '\\.')}`) }).click();
         await links.first().waitFor();
         fits(await read(), `guided ${tag}`);
         await shot(`27-editor-guided-${tag}`);

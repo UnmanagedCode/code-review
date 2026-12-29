@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * The open/closed choices made on a guided step's file bars. A path with no entry was never toggled, so its section falls back
- * to its default: the step's first file open, the rest collapsed. Kept outside any component (like `clearedGroups.ts`) because
+ * The open/closed choices made on a guided step's file bars. A path with no entry was never toggled, so its section is collapsed.
+ * Kept outside any component (like `clearedGroups.ts`) because
  * "Open in file" unmounts the step view and Back remounts it.
  */
 const byStep = new Map<string, Map<string, boolean>>();

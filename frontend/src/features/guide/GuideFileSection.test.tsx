@@ -27,37 +27,16 @@ const withThreads = (...threads: ReturnType<typeof thread>[]) => ({
   },
 });
 
-test('on the first visit to a step only its first file is open', async () => {
-  // Invariant: a step opens on its first file's code; the other files stay collapsed behind a hidden body.
+test('on the first visit to a step every file bar is collapsed', async () => {
+  // Invariant: all of a step's files start in the same state, collapsed behind a hidden body, the first included.
   at('&step=g1');
   guideNet();
   mount();
-  const a = await bar('a.ts');
-  expect(a.getAttribute('aria-expanded')).toBe('true');
-  expect(await within(screen.getByRole('region', { name: 'a.ts' })).findByRole('grid')).toBeTruthy();
-  const b = await bar('b.ts');
-  expect(b.getAttribute('aria-expanded')).toBe('false');
-  expect((document.getElementById(b.getAttribute('aria-controls')!) as HTMLElement).hidden).toBe(true);
-});
-
-test('a first file you collapse stays collapsed when you come back to the step', async () => {
-  // Invariant: the store keeps explicit choices, so collapsing the default-open file is remembered, not re-defaulted.
-  at('&step=g1');
-  guideNet();
-  const first = mount();
-  await userEvent.setup().click(await bar('a.ts'));
-  expect((await bar('a.ts')).getAttribute('aria-expanded')).toBe('false');
-  first.unmount();
-  mount();
-  expect((await bar('a.ts')).getAttribute('aria-expanded')).toBe('false');
-});
-
-test('another step opens its own first file', async () => {
-  // Invariant: the default is per step: a step never visited opens its first file whatever other steps did.
-  at('&step=g2');
-  guideNet();
-  mount();
-  expect((await bar('a.ts')).getAttribute('aria-expanded')).toBe('true');
+  for (const path of ['a.ts', 'b.ts']) {
+    const b = await bar(path);
+    expect(b.getAttribute('aria-expanded')).toBe('false');
+    expect((document.getElementById(b.getAttribute('aria-controls')!) as HTMLElement).hidden).toBe(true);
+  }
 });
 
 test('a bar toggles its hunks on click', async () => {
@@ -103,19 +82,19 @@ test('the collapsed bar reports hunk count, pending or decided, and open threads
 });
 
 test('an open file stays open across a remount, per step', async () => {
-  // Invariant: "Open in file" unmounts the step; coming back must find the file open, and other steps keep their own state.
+  // Invariant: "Open in file" unmounts the step; coming back finds only the file you opened open, and other steps are unaffected.
   at('&step=g1');
   guideNet();
   const first = mount();
-  await userEvent.setup().click(await bar('b.ts'));
+  await userEvent.setup().click(await bar('a.ts'));
   first.unmount();
   const second = mount();
-  expect((await bar('b.ts')).getAttribute('aria-expanded')).toBe('true');
-  await userEvent.setup().click(await bar('a.ts'));
+  expect((await bar('a.ts')).getAttribute('aria-expanded')).toBe('true');
+  expect((await bar('b.ts')).getAttribute('aria-expanded')).toBe('false');
   second.unmount();
   at('&step=g2');
   mount();
-  expect((await bar('a.ts')).getAttribute('aria-expanded')).toBe('true');
+  expect((await bar('a.ts')).getAttribute('aria-expanded')).toBe('false');
 });
 
 test('a thread route into a file opens it on the first render of the card, and the bar still collapses it', async () => {
@@ -140,13 +119,13 @@ test('a thread route into a file opens it on the first render of the card, and t
   } finally { Element.prototype.scrollIntoView = orig; }
 });
 
-test('a routed group thread opens no second file', async () => {
+test('a routed group thread opens no file', async () => {
   // Invariant: group threads render above the files, so routing to one does not open any file.
   at('&step=g1&thread=t-9');
   const t = thread({ id: 't-9', anchor: groupAnchor({ groupId: 'g1' }) });
   guideNet();
   render(<GuideHarness guide={sampleGuide({ threads: [t] })}><GuideStepView /></GuideHarness>);
-  expect((await bar('b.ts')).getAttribute('aria-expanded')).toBe('false');
+  for (const path of ['a.ts', 'b.ts']) expect((await bar(path)).getAttribute('aria-expanded')).toBe('false');
 });
 
 test('arriving again at a routed thread re-opens its file after the user collapsed it', async () => {
@@ -181,7 +160,6 @@ test('a line thread on another hunk of the same file does not force the file ope
   guideNet({}, withThreads(other));
   mount();
   const b = await bar('a.ts');
-  await userEvent.setup().click(b);
   expect(b.getAttribute('aria-expanded')).toBe('false');
   act(() => navigate({ thread: 't-5' }));
   await waitFor(() => expect(b.textContent).toContain('1 hunk'));

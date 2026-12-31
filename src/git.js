@@ -477,14 +477,39 @@ export async function parentOf(place, sha) {
   return line.split(' ')[1] ?? null;
 }
 
-// Prints the first argument that names no commit or tree in the object store, else nothing.
+// A submodule may be a partial clone, where git answers a missing object by fetching it (and writing it): no transport may run.
+const SUBMODULE_ENV = { GIT_ALLOW_PROTOCOL: 'none' };
+
+// Script lines that take from the arguments a count, then per submodule read place: '1' for a git dir (else ''), its path and
+// its two commits or trees. Sets `l=1` when a place no longer has both. Where a removed checkout left its empty directory, git
+// answers from the parent repository, so the objects are asked for, not the path.
+const SUBMODULES_LOST = `l= n=$1; shift
+while [ "$n" -gt 0 ]; do
+  for s in "$3" "$4"; do
+    GIT_ALLOW_PROTOCOL=${SUBMODULE_ENV.GIT_ALLOW_PROTOCOL} ${GIT} -C "$2" \${1:+${GIT_DIR_ARGS.join(' ')}} cat-file -e "$s^{tree}" 2>/dev/null || l=1
+  done
+  shift 4; n=$((n - 1))
+done`;
+const submoduleArgs = (subs) => [String(subs.length), ...subs.flatMap(({ place, baseSha, headSha }) => [place.gitDir ? '1' : '', place.path, baseSha, headSha])];
+
+// Prints "<the first sha that names no commit or tree in the object store, or nothing>\0<$l of SUBMODULES_LOST>".
 const OBJECTS_EXIST = `${CD}
-for s; do ${GIT} cat-file -e "$s^{tree}" 2>/dev/null || { printf '%s' "$s"; exit 0; }; done`;
+${SUBMODULES_LOST}
+m=
+for s; do ${GIT} cat-file -e "$s^{tree}" 2>/dev/null || { m=$s; break; }; done
+printf '%s\\0%s' "$m" "$l"`;
+
+/**
+ * One call: {missing, lost}, the first of `shas` missing from the object store (null when all are present) and whether one of
+ * `submodules` (a snapshot's `subs`) can no longer be read where it was.
+ */
+export async function checkObjects(place, shas, submodules = []) {
+  const [missing, lost] = (await readSh(place, OBJECTS_EXIST, [...submoduleArgs(submodules), ...new Set(shas)])).stdout.split('\0');
+  return { missing: missing || null, lost: lost === '1' };
+}
 
 /** The first of `shas` missing from the object store, or null when all are present. One call. */
-export async function objectsExist(place, shas) {
-  return (await readSh(place, OBJECTS_EXIST, [...new Set(shas)])).stdout.trim() || null;
-}
+export const objectsExist = async (place, shas) => (await checkObjects(place, shas)).missing;
 
 /** File content at `sha:path`, or null when absent. */
 export async function show(place, sha, path) {
@@ -514,21 +539,22 @@ export const statusOf = async (place) => (await probe(place, { path: place.path,
 export const PROBE_UNREADABLE = ['INDEX_UNREADABLE', ...UNREACHABLE];
 
 // Read-only. $1 the checkout, $2 the main checkout (either may be ''), $3 '1' for status, $4 a commit to test for being an
-// ancestor of HEAD (or ''), then shas. Enters the first that exists (exit PATH_MISSING: neither), prints
-// "<checkout|main>\0<first sha missing from the object store, or nothing>\0<ancestry>\0", where ancestry is `1` ($4 is
+// ancestor of HEAD (or ''), then SUBMODULES_LOST's arguments, then shas. Enters the first that exists (exit PATH_MISSING: neither), prints
+// "<checkout|main>\0<first sha missing from the object store, or nothing>\0<ancestry>\0<$l>\0", where ancestry is `1` ($4 is
 // HEAD or an ancestor of it), `0` (it is not, or git cannot tell: a commit missing from the store) or nothing (not asked,
 // or not in the checkout), then, when asked and in the checkout, the status records.
 const PROBE = `if [ -n "$1" ] && [ -e "$1" ]; then w=checkout; cd -- "$1" || exit 3
 elif [ -n "$2" ] && [ -e "$2" ]; then w=main; cd -- "$2" || exit 3
 else exit ${PATH_MISSING}; fi
 st=$3; anc=$4; shift 4
+${SUBMODULES_LOST}
 m=
 for s; do ${GIT} cat-file -e "$s^{tree}" 2>/dev/null || { m=$s; break; }; done
 a=
 if [ -n "$anc" ] && [ "$w" = checkout ]; then
   if ${GIT} merge-base --is-ancestor "$anc" HEAD 2>/dev/null; then a=1; else a=0; fi
 fi
-printf '%s\\0%s\\0%s\\0' "$w" "$m" "$a"
+printf '%s\\0%s\\0%s\\0%s\\0' "$w" "$m" "$a" "$l"
 [ "$st" = 1 ] && [ "$w" = checkout ] || exit 0
 ${GIT} ${STATUS_ARGS.join(' ')} || ${INDEX_OR_FAIL}`;
 
@@ -536,17 +562,19 @@ ${GIT} ${STATUS_ARGS.join(' ')} || ${INDEX_OR_FAIL}`;
  * One call on `place`'s system: where a checkout is (`path`, else `mainPath`; '' = none), the first of `shas` missing
  * from that repo's object store, (`status`, in the checkout only) its {head, branch, dirty}, and (`ancestorOf`, in the
  * checkout only) whether that commit is no longer HEAD or an ancestor of it: history was rewritten under it.
- * Resolves {where: 'checkout'|'main'|null, missing: sha|null, status: {head, branch, dirty}|null, rewritten: true|false|null}.
+ * Resolves {where: 'checkout'|'main'|null, missing: sha|null, status: {head, branch, dirty}|null, rewritten: true|false|null},
+ * and with `submodules` (a snapshot's `subs`) `lost`: one of them can no longer be read where it was.
  */
-export async function probe(place, { path, mainPath = '', status = false, shas = [], ancestorOf = '' }) {
-  const r = await call(place, ['sh', '-c', PROBE, 'sh', path ?? '', mainPath ?? '', status ? '1' : '0', ancestorOf ?? '', ...new Set(shas)], 'sh script', { ok: [0, PATH_MISSING, INDEX_ODD], readOnly: true });
+export async function probe(place, { path, mainPath = '', status = false, shas = [], ancestorOf = '', submodules = [] }) {
+  const r = await call(place, ['sh', '-c', PROBE, 'sh', path ?? '', mainPath ?? '', status ? '1' : '0', ancestorOf ?? '', ...submoduleArgs(submodules), ...new Set(shas)], 'sh script', { ok: [0, PATH_MISSING, INDEX_ODD], readOnly: true });
   if (r.code === PATH_MISSING) return { where: null, missing: null, status: null, rewritten: null };
   if (r.code === INDEX_ODD) throw indexUnreadable(path);
-  const [where, missing, anc] = r.stdout.split('\0', 3);
-  const rest = r.stdout.slice(where.length + missing.length + anc.length + 3);
+  const [where, missing, anc, lost] = r.stdout.split('\0', 4);
+  const rest = r.stdout.slice(where.length + missing.length + anc.length + lost.length + 4);
   return {
     where, missing: missing || null, status: status && where === 'checkout' ? parseStatus(rest) : null,
     rewritten: anc === '1' ? false : anc === '0' ? true : null,
+    ...(submodules.length ? { lost: lost === '1' } : {}),
   };
 }
 
@@ -584,9 +612,6 @@ export async function patchIds(place, sha, from, to, max) {
 
 /** Raw unified diff between two trees/commits. */
 export const diffBetween = (place, from, to, opts) => read(place, [...DIFF_FLAGS, from, to], opts).then((r) => r.stdout);
-
-// A submodule may be a partial clone, where git answers a missing object by fetching it (and writing it): no transport may run.
-const SUBMODULE_ENV = { GIT_ALLOW_PROTOCOL: 'none' };
 
 // Read-only. $1 the checkout, $2 and $3 the commits whose .gitmodules name the submodules, then per submodule: its path, its
 // path before a rename (else the same), its old and its new commit ('' = none on that side). Looks for a repository that has

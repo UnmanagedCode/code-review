@@ -13,6 +13,8 @@ import * as reviews from '../src/reviews.js';
 import * as threads from '../src/threads.js';
 import * as groups from '../src/groups.js';
 import * as store from '../src/store.js';
+import * as inbox from '../src/inbox.js';
+import { previewSubmission } from '../src/submissions.js';
 import { compareRounds } from '../src/compare.js';
 import { handle } from '../src/mcp.js';
 
@@ -165,6 +167,102 @@ test('after its worktree is deleted, a review notes the lost submodule commit, o
   two.wt.destroy();
   assert.deepEqual((await filesOf(id)).map((f) => [f.path, f.submoduleNote]), [[FOO, COMMIT_MISSING]]);
   assert.deepEqual(paths(await filesOf(kept.id)), [FOO, 'libs/foo/src/a.c', 'libs/foo/src/new.c']);
+});
+
+const remove = (dir) => fs.rmSync(dir, { recursive: true });
+const empty = (dir) => { remove(dir); fs.mkdirSync(dir); };
+for (const [how, lose, where] of [['removed', remove, 'worktree'], ['emptied', empty, 'main checkout']]) {
+  test(`a submodule checkout ${how} after the review was read in the ${where} is read from its store on every view`, async () => {
+    // Invariant: a kept snapshot whose submodule is no longer where it was read is not served: the next read of the current
+    // round, a past round, a comparison and the commit filter each find the contents in the store, and a refresh agrees.
+    const { foo: mainFoo } = await withSubmodule();
+    const { wt, foo } = where === 'worktree' ? worktree() : { wt: w.repo, foo: mainFoo };
+    foo.commit({ 'u.c': lines(7, how) });
+    const base = wt.commit({}, 'base');
+    foo.commit({ 'u.c': lines(7, how).replace(`${how}2\n`, 'two\n') });
+    const first = wt.commit({}, 'bump');
+    const { id } = await open({ worktree: where === 'worktree' ? 'feature' : undefined, base });
+    foo.commit({ 'n.c': 'n1\n' });
+    wt.commit({}, 'bump again');
+    ok(await reviews.refreshReview(id, HUMAN));
+    const views = {
+      detail: () => reviews.getReview(id), round: () => reviews.diff(id, { round: 1 }), compare: () => compareRounds(id, { from: 1, to: 2 }), commit: () => reviews.diff(id, { commit: first }),
+    };
+    const read = async () => {
+      const out = {};
+      for (const [name, view] of Object.entries(views)) out[name] = ok(await view()).files.map((f) => [f.path, f.submoduleNote]);
+      return out;
+    };
+    const before = await read();
+    assert.ok(before.detail.some(([p]) => p === 'libs/foo/u.c'));
+
+    lose(foo.dir);
+    assert.equal(ok(await reviews.fileLines(id, { path: 'libs/foo/u.c', side: 'new', start: 2, end: 2 })).lines[0].text, 'two');
+    assert.deepEqual(fileOf(ok(await reviews.diff(id, {})).files, 'libs/foo/u.c').lineCount, { old: 7, new: 7 });
+    assert.deepEqual(await read(), before);
+    assert.equal(ok(await reviews.refreshReview(id, HUMAN)).unchanged, true);
+  });
+}
+
+test('decisions inside a submodule whose contents are gone keep counting in the inbox, the list, the review and the prompt, until a refresh', async () => {
+  // Invariant: losing a submodule's copy after the review was read gives the reference row with its note, never an error, and
+  // changes no tally and no blocker; only an explicit refresh resets the verdicts inside, and says so.
+  await withSubmodule();
+  w.session('s-a');
+  const { wt, foo } = worktree();
+  foo.commit(EDIT);
+  wt.commit({ 'z.txt': 'z\n' }, 'bump');
+  const { id } = await open({ recipient: 's-a' });
+  const [bad] = await hunksOf(id, 'libs/foo/src/a.c');
+  const [good] = await hunksOf(id, 'libs/foo/src/new.c');
+  ok(await reviews.setVerdict(id, bad.id, 'rejected'));
+  ok(await reviews.setVerdict(id, good.id, 'accepted'));
+  const everywhere = async () => {
+    const listed = ok(await reviews.listReviews({ project: 'app' })).reviews.find((r) => r.id === id);
+    const { review } = ok(await reviews.getReview(id));
+    const { body } = await handle({ tool: 'get_review', arguments: { review: id }, caller: { sessionId: 's-a', project: 'app' }, format: 'json' });
+    const { recap } = ok(await previewSubmission(id));
+    return {
+      hunks: [ok(await inbox.listInbox()).reviews.find((r) => r.id === id).hunks, listed.counts.hunks, review.counts.hunks, body.structured.review.counts.hunks, recap.hunks],
+      blockers: [listed.mergeBlockers, review.mergeBlockers, body.structured.review.mergeBlockers],
+    };
+  };
+  const agreed = { hunks: Array(5).fill({ pending: 2, accepted: 1, rejected: 1 }), blockers: [1, 1, 1] };
+  assert.deepEqual(await everywhere(), agreed);
+
+  remove(foo.git('rev-parse', '--absolute-git-dir'));
+  remove(foo.dir);
+  assert.deepEqual(ok(await reviews.diff(id, {})).files.map((f) => [f.path, f.submoduleNote]), [[FOO, COMMIT_MISSING], ['z.txt', null]]);
+  assert.equal((await reviews.fileLines(id, { path: 'libs/foo/src/a.c' })).code, 'FILE_NOT_IN_DIFF');
+  assert.deepEqual(await everywhere(), agreed);
+  assert.match(ok(await previewSubmission(id)).recap.text, /1 accepted, 1 rejected, 2 not reviewed yet/);
+  await store.mutate(id, async (rv) => { rv.rounds[0].hunkIds = null; }); // a round stored before ids were kept
+  assert.deepEqual((await everywhere()).blockers, [1, 1, 1]);
+
+  wt.commit({ 'z.txt': 'z2\n' }, 'unrelated');
+  assert.equal(ok(await reviews.refreshReview(id, HUMAN)).hunks.reset, 2);
+  assert.deepEqual((await everywhere()).blockers, [0, 0, 0]);
+});
+
+test('a System that cannot answer refuses a cached submodule review, which reads again once it can', async () => {
+  // Invariant: no answer is not "gone": the read is refused, nothing stored changes, and the next answered read finds the contents.
+  await withSubmodule({ system: 'docker' });
+  const { wt, foo } = worktree();
+  foo.commit(EDIT);
+  wt.commit({}, 'bump');
+  const { id } = await open();
+  const shown = paths(await filesOf(id));
+  const [hunk] = await hunksOf(id, 'libs/foo/src/a.c');
+  ok(await reviews.setVerdict(id, hunk.id, 'rejected'));
+  const before = store.read(id);
+  remove(foo.dir);
+  w.cc.state.execHook = () => UNANSWERED.SYSTEM_UNREACHABLE;
+  assert.equal((await reviews.diff(id, {})).code, 'SYSTEM_UNREACHABLE');
+  const { review } = ok(await reviews.getReview(id));
+  assert.deepEqual([review.snapshotError, review.mergeBlockers], ['SYSTEM_UNREACHABLE', 1]);
+  assert.deepEqual(store.read(id), before);
+  w.cc.state.execHook = null;
+  assert.deepEqual(paths(await filesOf(id)), shown);
 });
 
 test('a folder that became a submodule, and a submodule that became a folder, show the project\'s own files and a note', async () => {

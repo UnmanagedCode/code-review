@@ -40,8 +40,9 @@ A range or commit review of a project whose git submodule changed shows the subm
   - the submodule's diff is over the size limit;
   - the project's own files at this path were replaced by, or replace, the submodule;
   - git could not read the submodule.
-- **Where the files come from.** The local copy only: the submodule's checkout, else its store in this worktree, else the main checkout's. Nothing is fetched, initialised or updated, and no code is stored with the review. A note about a missing or unreadable copy goes away by itself once the commits are there (`git submodule update`).
+- **Where the files come from.** The local copy only: the submodule's checkout, else its store in this worktree, else the main checkout's. When the copy a review was read from goes away, the next read looks again. Nothing is fetched, initialised or updated, and no code is stored with the review. A note about a missing or unreadable copy goes away by itself once the commits are there (`git submodule update`).
 - **After a worktree is deleted,** its submodule commits are gone with it unless they were also fetched into the main checkout's submodule; the reference row then shows with its note.
+- **While the contents cannot be shown,** verdicts already given inside the submodule still stand: the review's hunk counts, `mergeBlockers` and the round prompt keep counting them, though no file lists those hunks. A rejection inside keeps blocking until the contents are back and you change it, or a refresh resets it.
 - **Refresh.** The reference row's own verdict resets on each move, because its lines change. Hunks inside keep their verdicts as anywhere else, and a file renamed inside the submodule keeps its threads. If the contents cannot be read at a refresh, the verdicts inside reset and the threads inside go outdated; when the System could not be asked, the refresh is refused instead.
 
 Limitations:
@@ -51,7 +52,7 @@ Limitations:
 - Moving a submodule's directory outdates the threads inside it; moved and bumped in one change, it shows every file deleted and added.
 - In a comparison, context cannot be expanded in a submodule whose reference is back at its base in the later round.
 - A citation of a file in a submodule the review does not change stays unresolved.
-- Rejected hunks inside a submodule do not count as merge blockers while its contents cannot be read.
+- The inbox's hunk count covers the hunks stored with the current round. A round stored without a submodule's hunks (by a version that does not list them, so any review open at the upgrade, or while the contents could not be read) leaves them out of that count until the review's next round.
 
 ## Verdicts and hunks
 

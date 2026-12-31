@@ -231,6 +231,30 @@ test('a changed submodule costs a committed read two execs more the first time a
   assert.equal((await counted(() => reviews.diff(one.id, {}))).execs.length, 1);
 });
 
+test('a submodule that goes away costs one cold read, and a kept snapshot costs one exec before and after', async (t) => {
+  // Invariant: whether a kept snapshot's submodules are still there is asked in the exec that checks the round's commits
+  // (PROBE, or a past round's object check), and only a lost one is looked up again, once.
+  w = await world();
+  const lib = makeRepo();
+  t.after(() => lib.cleanup());
+  lib.commit({ 'l.c': lines(9, 'l') });
+  const dep = addSubmodule(w.repo, lib, 'dep');
+  const base = w.repo.commit({}, 'add submodule');
+  dep.commit({ 'l.c': 'x\n' });
+  w.repo.commit({}, 'bump');
+  const { id } = ok(await reviews.openReview({ project: 'app', base }, HUMAN)).review;
+  w.repo.commit({ 'z.txt': 'z\n' }, 'more');
+  ok(await reviews.refreshReview(id, HUMAN));
+  const cost = async (read) => { const { value, execs } = await counted(read); ok(value); return execs.length; };
+  const current = () => cost(() => reviews.getReview(id));
+  assert.equal(await current(), 1);
+  const past = () => cost(() => reviews.fileLines(id, { path: 'dep/l.c', side: 'new', round: 1 }));
+  const warm = await past();
+  fs.rmSync(dep.dir, { recursive: true });
+  assert.deepEqual([await current(), await current()], [1 + 1 + 2, 1]);
+  assert.deepEqual([await past(), await past()], [warm + 1 + 2, warm]);
+});
+
 test('unreadable submodules are asked about again on every read, at one lookup, plus one diff where a repository was found', async (t) => {
   // Invariant: what a later read may answer is not cached, and costs a fixed number of execs.
   t.mock.method(console, 'warn', () => {});

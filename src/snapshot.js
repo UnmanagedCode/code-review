@@ -7,7 +7,15 @@ import { errorLine } from './text.js';
 import * as git from './git.js';
 
 const CACHE_MAX = 32;
-const cache = new Map(); // committed snapshots are immutable: `${placeKey(repo)}\0${base}\0${head}\0${kind}` -> {files, subs, fingerprint, hashes}
+const cache = new Map(); // committed snapshots are immutable: `keyOf` -> {files, subs, fingerprint, hashes}
+const keyOf = ({ kind, repo, baseSha, headSha }) => `${placeKey(repo)}\0${baseSha}\0${headSha}\0${kind}`;
+
+/**
+ * The `subs` of the committed snapshot kept for `at` ({kind, repo, baseSha, headSha}; [] when none is kept). A submodule can go
+ * while the project's own commits stay, so whoever checks those commits checks these too, and calls `forgetSnapshot` when one is lost.
+ */
+export const keptSubs = (at) => cache.get(keyOf(at))?.subs ?? [];
+export const forgetSnapshot = (at) => cache.delete(keyOf(at));
 
 // Line counts at a commit are immutable: `${sha}\0${path}` -> count | null, least recently used dropped first.
 const LINE_COUNTS_MAX = 4096;
@@ -213,7 +221,7 @@ export const snapshotGone = (sha) => new Refusal('SNAPSHOT_GONE', `commit ${sha.
 /**
  * Builds the snapshot for one round: {files, subs, fingerprint, baseSha, headSha, lines(side, path)}.
  * Range and commit: `repo` (a place) supplies git objects for the given shas; `verified`: the caller already found both
- * in its object store. Uncommitted: `checkout` (a place) supplies the working tree and HEAD (both shas), in two exec
+ * in its object store, and checked `keptSubs`. Uncommitted: `checkout` (a place) supplies the working tree and HEAD (both shas), in two exec
  * calls; `prefetch` ([{side, file}]) names the lines read in the second one.
  */
 export async function buildSnapshot({ kind, repo, checkout, baseSha, headSha, verified = false, prefetch = [], limits: given = {} }) {
@@ -223,9 +231,13 @@ export async function buildSnapshot({ kind, repo, checkout, baseSha, headSha, ve
     const fingerprint = createHash('sha256').update(head).update(JSON.stringify(files)).digest('hex');
     return withLines({ kind, repo: checkout, checkout, baseSha: head, headSha: head, files, subs: [], fingerprint, hashes: contentHashes(head, head, files), prefetched });
   }
-  const missing = verified ? null : await git.objectsExist(repo, [baseSha, headSha]);
-  if (missing) throw snapshotGone(missing);
-  const key = `${placeKey(repo)}\0${baseSha}\0${headSha}\0${kind}`;
+  const at = { kind, repo, baseSha, headSha };
+  if (!verified) {
+    const { missing, lost } = await git.checkObjects(repo, [baseSha, headSha], keptSubs(at));
+    if (missing) throw snapshotGone(missing);
+    if (lost) forgetSnapshot(at);
+  }
+  const key = keyOf(at);
   let entry = cache.get(key);
   if (entry) entry = structuredClone(entry);
   else {
@@ -239,7 +251,7 @@ export async function buildSnapshot({ kind, repo, checkout, baseSha, headSha, ve
 
 /** The committed snapshot of a round if this process has built and kept it, else null; runs nothing. */
 export function cachedSnapshot({ kind, repo, baseSha, headSha }) {
-  const entry = cache.get(`${placeKey(repo)}\0${baseSha}\0${headSha}\0${kind}`);
+  const entry = cache.get(keyOf({ kind, repo, baseSha, headSha }));
   return entry ? withLines({ kind, repo, checkout: repo, baseSha, headSha, ...structuredClone(entry), prefetched: new Map() }) : null;
 }
 

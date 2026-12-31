@@ -60,6 +60,25 @@ export function makeRepo({ dirName = 'repo' } = {}) {
   return bindRepo(dir, () => fs.rmSync(parent, { recursive: true, force: true }));
 }
 
+// git refuses to clone a submodule from a local path unless told otherwise.
+const FROM_DISK = ['-c', 'protocol.file.allow=always'];
+
+/** Adds `upstream` (a repo helper) to `repo` as a submodule at `rel`, staged; resolves the submodule's own checkout. `name` defaults to the path. */
+export function addSubmodule(repo, upstream, rel, { name } = {}) {
+  repo.git(...FROM_DISK, 'submodule', '--quiet', 'add', ...(name ? ['--name', name] : []), upstream.dir, rel);
+  return bindRepo(path.join(repo.dir, rel), () => {});
+}
+
+/** Initialises and checks out every submodule of `repo`, nested ones included (a linked worktree starts without them). */
+export const initSubmodules = (repo) => repo.git(...FROM_DISK, 'submodule', '--quiet', 'update', '--init', '--recursive');
+
+/** Points the reference of the submodule at `rel` at `sha` and commits it, whether or not a submodule is checked out there. */
+export function commitReference(repo, rel, sha, msg = 'reference') {
+  repo.git('update-index', '--add', '--cacheinfo', `160000,${sha},${rel}`);
+  repo.git('commit', '-q', '-m', msg);
+  return repo.git('rev-parse', 'HEAD');
+}
+
 export const lines = (n, prefix = 'l') => Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`).join('\n') + '\n';
 
 /** Content hash, size and mtime of every file under `dir`'s `.git` (a directory, or a linked worktree's `.git` file): equal before and after = untouched. */

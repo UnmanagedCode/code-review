@@ -79,7 +79,7 @@ export function renderRollup(s, files, reviewThreads = [], guide = null) {
   if (s.snapshotError) out.push(`diff unavailable: ${clean(s.snapshotError)}`);
   for (const f of files) {
     const v = f.verdicts ? `hunks ${f.verdicts.pending} pending/${f.verdicts.accepted} accepted/${f.verdicts.rejected} rejected` : `hunks ${f.hunks}`;
-    out.push(`${clean(f.path)}  ${f.status}  +${f.additions} -${f.deletions}  ${v}  threads ${f.threads.open} open/${f.threads.resolved} resolved/${f.threads.outdated} outdated`);
+    out.push(`${clean(f.path)}  ${f.status}  +${f.additions} -${f.deletions}  ${v}  threads ${f.threads.open} open/${f.threads.resolved} resolved/${f.threads.outdated} outdated${f.submoduleNote ? ` · submodule contents not shown: ${clean(f.submoduleNote)}` : ''}`);
   }
   return out.join('\n');
 }

@@ -14,7 +14,7 @@ import { views } from '../src/mcpViews.js';
 import { MAX_EXCERPT_LINES, syncLines } from '../src/render.js';
 import { HTTP_STATUS } from '../src/refusals.js';
 import { MAX_FILE_BYTES } from '../src/git.js';
-import { lines } from './_git.js';
+import { lines, makeRepo, bindRepo, addSubmodule, initSubmodules, commitReference } from './_git.js';
 
 const manifest = JSON.parse(fs.readFileSync(new URL('../conductor.plugin.json', import.meta.url), 'utf8'));
 const schemaOf = (tool) => manifest.mcp.tools.find((t) => t.name === tool).outputSchema;
@@ -267,6 +267,27 @@ test('refresh_review: json and text, unchanged and changed', async () => {
   assert.deepEqual([changed.unchanged, changed.round], [false, 2]);
   wt.commit({ 'b.js': 'zz\n' });
   assert.match(await text('refresh_review', { review: review.id }), /^round 3: hunks \d+ kept, \d+ reset to pending, \d+ new · threads \d+ moved, \d+ drifted, \d+ outdated, \d+ dropped · groups \d+ kept, \d+ dropped$/);
+});
+
+test('get_review with submodules: json names each file\'s submodule and why contents are missing, text gives the reason on the row', async (t) => {
+  // Invariant: both formats tell a submodule whose files are listed from one whose are not, and the json stays within its schema.
+  const lib = makeRepo();
+  t.after(() => lib.cleanup());
+  lib.commit({ 'l.c': 'l1\n' });
+  addSubmodule(w.repo, lib, 'dep');
+  w.repo.commit({}, 'add submodule');
+  const wt = w.addWorktree();
+  initSubmodules(wt);
+  bindRepo(`${wt.dir}/dep`, () => {}).commit({ 'l.c': 'l2\n' });
+  wt.commit({}, 'bump');
+  commitReference(wt, 'gone', 'a'.repeat(40));
+  const { review } = await json('open_review', { project: 'app', worktree: 'feature' }, cond);
+  const [got, prose] = await both('get_review', { review: review.id });
+  const note = 'the submodule is not initialised in this checkout';
+  assert.deepEqual(got.files.map((f) => [f.path, f.submodule, f.submoduleNote]), [['dep', null, null], ['dep/l.c', 'dep', null], ['gone', null, note]]);
+  const row = (p) => prose.split('\n').find((l) => l.startsWith(`${p}  `));
+  assert.ok(row('gone').endsWith(` · submodule contents not shown: ${note}`));
+  for (const p of ['dep', 'dep/l.c']) assert.doesNotMatch(row(p), /submodule contents not shown/);
 });
 
 test('an absent or null format answers text; an unknown format is 400 and runs nothing', async () => {

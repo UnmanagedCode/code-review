@@ -1,8 +1,8 @@
-import { ChevronDown, ChevronRight, FileIcon, MessageSquareIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileIcon, MessageSquareIcon, TriangleAlertIcon } from 'lucide-react';
 import { useId, useLayoutEffect, useMemo } from 'react';
 import { RouteLink } from '@/components/RouteLink';
 import { cn } from '@/lib/utils';
-import { buildTree, type TreeNode } from '@/lib/fileTree';
+import { buildTree, contentsNotShown, type TreeNode } from '@/lib/fileTree';
 import { filterFiles, isFiltered } from '@/lib/fileFilter';
 import { needsYouByFile } from '@/lib/threadState';
 import type { FileState } from '@/lib/types';
@@ -70,6 +70,11 @@ function Node({ node, depth, env }: { node: TreeNode; depth: number; env: RowEnv
         <FileIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <StatusLetter status={f.status} />
         <span className={cn('min-w-0 flex-1 truncate', f.viewed && 'text-muted-foreground')}>{node.name}</span>
+        {f.submoduleNote && (
+          <span role="img" aria-label={contentsNotShown(f.submoduleNote)} title={contentsNotShown(f.submoduleNote)} className="shrink-0 text-muted-foreground">
+            <TriangleAlertIcon className="size-3.5" aria-hidden />
+          </span>
+        )}
         <LineCounts additions={f.additions} deletions={f.deletions} />
         <HunkPips file={f} />
         {open > 0 && (
@@ -86,7 +91,7 @@ function Node({ node, depth, env }: { node: TreeNode; depth: number; env: RowEnv
 }
 
 /**
- * The files of the open view, filtered by the toolbar and drawn in tree order (directories first, then name), one line each:
+ * The files of the open view, filtered by the toolbar and drawn in tree order (`buildTree`), one line each:
  * viewed checkbox, status, name, +/− lines, hunk verdicts, open threads. The checkbox writes the live review's viewed mark.
  * A directory row is a disclosure button; collapsed, it stands in for its files with their count and summed +/−.
  */

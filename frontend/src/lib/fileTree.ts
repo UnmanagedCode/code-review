@@ -9,7 +9,13 @@ function add(t: Totals, f: FileState): void {
   t.open += f.threads.open; t.resolved += f.threads.resolved; t.outdated += f.threads.outdated;
 }
 
-/** Nested directory tree of the files, directories first then files by name, with totals rolled up. */
+/** What a submodule's reference row says when its `submoduleNote` stands in for the submodule's files. */
+export const contentsNotShown = (note: string) => `Submodule contents not shown: ${note}`;
+
+/**
+ * Nested directory tree of the files, directories first then files by name, with totals rolled up. A file with the name of
+ * a sibling directory (a submodule's reference row beside its files) sits directly before that directory.
+ */
 export function buildTree(files: FileState[]): TreeNode {
   const root: TreeNode = { name: '', path: '', children: [], totals: zero() };
   for (const f of files) {
@@ -29,14 +35,15 @@ export function buildTree(files: FileState[]): TreeNode {
     });
   }
   const sort = (n: TreeNode) => {
-    n.children.sort((a, b) => Number(!!a.file) - Number(!!b.file) || a.name.localeCompare(b.name));
+    const dirs = new Set(n.children.filter((c) => !c.file).map((c) => c.name));
+    n.children.sort((a, b) => Number(!dirs.has(a.name)) - Number(!dirs.has(b.name)) || a.name.localeCompare(b.name) || Number(!a.file) - Number(!b.file));
     n.children.forEach(sort);
   };
   sort(root);
   return root;
 }
 
-/** The files in the order the tree shows them: depth-first, directories before files, each by name. */
+/** The files in the order the tree shows them: depth-first, in `buildTree`'s order. */
 export function treeOrder(files: FileState[]): FileState[] {
   const out: FileState[] = [];
   const walk = (n: TreeNode) => { for (const c of n.children) { if (c.file) out.push(c.file); walk(c); } };

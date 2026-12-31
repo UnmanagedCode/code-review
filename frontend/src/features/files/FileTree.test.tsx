@@ -280,3 +280,10 @@ test('a collapsed folder under a filter reports only the matching files', async 
   expect(folder(/^src\//).textContent).toContain('1 file');
   expect(folder(/^src\//).textContent).not.toContain('2 files');
 });
+
+// Invariant: a submodule row whose files are not listed says why, by name; no other row carries the mark.
+test('a submodule row without its contents names the reason', () => {
+  tree([fileState({ path: 'libs/foo', submoduleNote: 'not here' }), fileState({ path: 'libs/bar' })]);
+  expect(within(link(/foo/)).getByRole('img', { name: 'Submodule contents not shown: not here' })).toBeTruthy();
+  expect(screen.getAllByRole('img', { name: /Submodule contents not shown/ })).toHaveLength(1);
+});

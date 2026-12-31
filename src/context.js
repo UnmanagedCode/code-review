@@ -3,7 +3,7 @@ import * as git from './git.js';
 import { UNREACHABLE } from './exec.js';
 import { lookupCheckout, isConductorProject } from './checkouts.js';
 import { lookupScope } from './lookups.js';
-import { buildSnapshot, cachedSnapshot, snapshotGone } from './snapshot.js';
+import { buildSnapshot, cachedSnapshot, forgetSnapshot, keptSubs, snapshotGone } from './snapshot.js';
 import { followThreads } from './follow.js';
 import { Refusal, refuse } from './refusals.js';
 
@@ -58,7 +58,8 @@ export function makeEnv(review, scope = lookupScope()) {
      * One exec: {where: 'checkout'|'main'|null, missing, status, rewritten} for the checkout (else, on committed reviews,
      * its main one), the current round's shas, and (`status`, asked by the first caller only) the checkout's git status
      * and, on a range review, whether the round's head is no longer an ancestor of HEAD (`rewritten`; see `git.probe`).
-     * A checkout git does not find evicts the project's cached lookups.
+     * A checkout git does not find evicts the project's cached lookups; a submodule no longer readable where the round's
+     * kept snapshot read it drops that snapshot.
      */
     probe({ status = false } = {}) {
       if (probed) return probed;
@@ -69,7 +70,9 @@ export function makeEnv(review, scope = lookupScope()) {
         const cur = currentRound(review);
         const mainPath = review.kind === 'uncommitted' ? '' : c.mainPath;
         const ancestorOf = status && review.kind === 'range' ? cur.headSha : '';
-        const r = await git.probe(at, { path: c.path, mainPath, status, shas: [cur.baseSha, cur.headSha], ancestorOf });
+        const kept = [...new Set([c.place, c.mainPlace])].filter(Boolean).map((repo) => ({ kind: review.kind, repo, baseSha: cur.baseSha, headSha: cur.headSha }));
+        const r = await git.probe(at, { path: c.path, mainPath, status, shas: [cur.baseSha, cur.headSha], ancestorOf, submodules: kept.flatMap(keptSubs) });
+        if (r.lost) kept.forEach(forgetSnapshot);
         if (r.where !== 'checkout') scope.evict(review.project);
         return r;
       })();

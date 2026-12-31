@@ -142,7 +142,7 @@ test('golden uncommitted review: stored fingerprints and where the threads sit a
   check('uncommitted review', {
     fingerprints: stored.rounds.map((x) => x.fingerprint),
     refreshed,
-    files: got.files.map(({ sig, ...f }) => f),
+    files: got.files.map(({ sig, submodule, submoduleNote, ...f }) => f), // fields computed on read, pinned elsewhere
     threads: stored.threads.map((t) => ({ id: t.id, anchor: t.anchor })),
     dropped: stored.droppedThreads,
     diff: diff.files.map(({ path: p, hunks, threads: ts }) => ({ path: p, hunks, threads: ts.map((x) => [x.id, x.anchor]) })),

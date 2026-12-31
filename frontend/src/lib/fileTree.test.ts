@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { fileState } from '@/test/fixtures';
-import { buildTree } from './fileTree';
+import { buildTree, treeOrder } from './fileTree';
 
 test('files nest by directory, directories first, with totals rolled up', () => {
   const tree = buildTree([
@@ -14,4 +14,10 @@ test('files nest by directory, directories first, with totals rolled up', () => 
   expect(src.totals).toMatchObject({ files: 2, additions: 8, deletions: 6, open: 3, resolved: 1, outdated: 1, unread: 1 });
   expect(tree.totals.files).toBe(3);
   expect(src.children[1].file?.path).toBe('src/b.ts');
+});
+
+// Invariant: a submodule's reference row leads its own files, in the tree and in the order the file stepper walks; other files still follow every directory.
+test('a file named like a sibling directory sits directly before it', () => {
+  const files = ['libs/zoo/z.c', 'libs/foo/src/a.c', 'libs/foo', 'libs/a.txt', 'libs/bar/b.c'].map((path) => fileState({ path }));
+  expect(treeOrder(files).map((f) => f.path)).toEqual(['libs/bar/b.c', 'libs/foo', 'libs/foo/src/a.c', 'libs/zoo/z.c', 'libs/a.txt']);
 });

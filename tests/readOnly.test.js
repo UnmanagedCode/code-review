@@ -1,7 +1,8 @@
 // The read-only invariant over REST and MCP: no read touches a reviewed checkout. For every review kind on a main
 // checkout and a linked worktree, every read route (and the store-only writes, which read the tree too) leaves the
 // whole tree — working files, directories and `.git`, the common git dir included — byte- and mtime-identical,
-// and leaves nothing in the system's TMPDIR.
+// and leaves nothing in the system's TMPDIR. The exceptions (a clean/smudge filter, a split index's timestamp) are in
+// docs/architecture.md, Git.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +11,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { world, editLines } from './_world.js';
-import { lines, makeRepo } from './_git.js';
+import { lines, makeRepo, bindRepo, addSubmodule, initSubmodules, commitReference } from './_git.js';
 import { tempStore } from './_store.js';
 import { start } from '../server.js';
 
@@ -332,3 +333,129 @@ test('reads that follow a rebase (a branch base, an all-hex branch base, a fork-
   assert.deepEqual(roots.map(treeSig), before);
   assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
 });
+
+/**
+ * A project whose range since `base` moves submodule `dep` (and, inside it, `dep/deps/bar`), removes `old`, adds `new` and
+ * points `lag` at a commit only its upstream has. `co` is the changed checkout; `next()` commits the second round.
+ */
+async function submoduleProject(inWorktree, tag) {
+  const upstream = (files) => { const r = makeRepo(); cleanups.push(() => r.cleanup()); r.commit(files); return r; };
+  // Line counts are cached per commit across tests, so each case has content of its own.
+  const [before, after] = [lines(9, tag), lines(9, tag).replace(`${tag}2\n`, 'edited\n')];
+  const inner = upstream({ 'deep.c': before, 'k.c': 'k1\n', 'r.c': 'r1\n' });
+  const lib = upstream({ 'l.c': before, 'm.c': 'm1\n', 'r.c': 'r1\n' });
+  const plain = upstream({ 'p.c': before });
+  const added = upstream({ 'q.c': before }); // its own, or git shows `old` renamed to `new`
+  addSubmodule(lib, inner, 'deps/bar');
+  lib.commit({}, 'add inner');
+  addSubmodule(w.repo, lib, 'dep');
+  for (const at of ['old', 'lag']) addSubmodule(w.repo, plain, at);
+  const base = w.repo.commit({}, 'add submodules');
+  initSubmodules(w.repo);
+  const at = inWorktree ? w.addWorktree() : w.repo;
+  initSubmodules(at);
+  const dep = bindRepo(path.join(at.dir, 'dep'), () => {});
+  const pull = (sha) => {
+    dep.git('-c', 'protocol.file.allow=always', 'fetch', '-q', 'origin');
+    dep.git('checkout', '-q', sha);
+    initSubmodules(dep);
+  };
+  pull(lib.commit({ 'l.c': after }, 'edit'));
+  at.git('rm', '-q', 'old');
+  addSubmodule(at, added, 'new');
+  at.commit({}, 'bump, remove and add');
+  const next = () => {
+    pull(commitReference(lib, 'deps/bar', inner.commit({ 'deep.c': after }, 'edit')));
+    at.commit({}, 'bump the nested one');
+    commitReference(at, 'lag', plain.commit({ 'p.c': after }, 'not fetched'));
+  };
+  return { co: at, dep, base, next, upstreams: [inner, lib, plain, added] };
+}
+
+for (const where of ['main', 'worktree', 'deleted worktree']) {
+  test(`every read route leaves a project with submodules untouched, its stores and upstreams included (${where})`, async () => {
+    // Invariant: reading a moved, a nested, an added, a removed and a lagging submodule, from its checkout, from the store a
+    // removal or a deleted worktree leaves, and in an uncommitted review from the working trees of a dirty one, the dirty one
+    // inside it (edits, staged and untracked files, a path to restage, a stale index) and one moved and dirty, writes nothing in
+    // the project, any submodule, any git dir or TMPDIR, and leaves the upstreams alone.
+    w = await world();
+    w.session('s-agent');
+    const deleted = where === 'deleted worktree';
+    const { co, dep, base: first, next, upstreams } = await submoduleProject(where !== 'main', `${where[0]}-`);
+    const worktree = where === 'main' ? null : 'feature';
+    const ids = {};
+    for (const kind of ['range', 'commit', 'uncommitted']) {
+      ids[kind] = (await call('POST', '/reviews', { project: 'app', worktree, kind, ...(kind === 'range' ? { base: first } : {}) })).review.id;
+    }
+    next();
+    const refresh = () => call('POST', `/reviews/${ids.range}/refresh`, {});
+    const head = co.git('rev-parse', 'HEAD~1');
+    if (deleted) {
+      await refresh();
+      w.repo.git('merge', '-q', 'br-feature');
+      w.repo.git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init', '--recursive', 'dep', 'new');
+      co.destroy();
+    } else {
+      // In the submodule and in the one inside it: a tracked edit, a staged and an untracked file, a restaged `rm --cached` path, a stale index.
+      const future = new Date(Date.now() + 5000);
+      for (const [dir, edited, stale] of [['dep', 'l.c', 'm.c'], ['dep/deps/bar', 'deep.c', 'k.c']]) {
+        const sub = bindRepo(path.join(co.dir, dir), () => {});
+        sub.write(edited, `live\n${lines(9, 'x')}`);
+        sub.write('s.c', 'staged\n');
+        sub.git('add', 's.c');
+        sub.write('u.c', 'untracked\n');
+        sub.git('rm', '--cached', '-q', 'r.c');
+        fs.utimesSync(path.join(sub.dir, stale), future, future);
+      }
+      const ahead = bindRepo(path.join(co.dir, 'new'), () => {}); // moved and dirty
+      ahead.commit({ 'q.c': 'committed\n' });
+      ahead.write('q.c', 'committed\nlive\n');
+    }
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-ro-tmp-'));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    w.cc.state.execEnv = { TMPDIR: tmp };
+    const roots = [w.repo.dir, ...(where === 'worktree' ? [co.dir] : []), ...upstreams.map((u) => u.dir)];
+    const before = roots.map(treeSig);
+
+    if (!deleted) await refresh();
+    const moved = [['dep/l.c', 'old'], ['dep/l.c', 'new'], ['new/q.c', 'new'], ['old/p.c', 'old']];
+    for (const [id, reads] of [[ids.commit, moved], [ids.range, [...moved, ['dep/deps/bar/deep.c', 'old'], ['dep/deps/bar/deep.c', 'new']]]]) {
+      const { files } = await call('GET', `/reviews/${id}/diff`);
+      for (const [file, side] of reads) {
+        const f = files.find((x) => x.path === file);
+        assert.ok(f, `${file} in ${files.map((x) => x.path).join()}`);
+        if (f.status === 'modified') assert.deepEqual(f.lineCount, { old: 9, new: 9 }, file);
+        await call('GET', `/reviews/${id}/file?path=${file}&side=${side}`);
+        await call('POST', `/reviews/${id}/threads`, { anchor: { kind: 'lines', file, side, startLine: 2 }, kind: 'comment', body: 'see dep/m.c#L1' });
+        await mcp('get_hunk', { review: id, file });
+      }
+      await call('GET', `/reviews/${id}`);
+      await mcp('get_review', { review: id });
+      await mcp('list_threads', { review: id, status: 'all' });
+    }
+    const { files } = await call('GET', `/reviews/${ids.range}`);
+    assert.ok(files.find((f) => f.path === 'lag').submoduleNote, 'a commit only the upstream has is not fetched');
+    await call('GET', `/reviews/${ids.range}/diff?round=1`);
+    await call('GET', `/reviews/${ids.range}/compare?from=1&to=2`);
+    await call('GET', `/reviews/${ids.range}/diff?commit=${head}`);
+    await call('GET', `/reviews/${ids.uncommitted}`);
+    if (!deleted) {
+      const id = ids.uncommitted;
+      const live = (await call('GET', `/reviews/${id}/diff`)).files.map((f) => f.path);
+      assert.deepEqual(live, ['dep/deps/bar/deep.c', 'dep/deps/bar/s.c', 'dep/deps/bar/u.c', 'dep/l.c', 'dep/s.c', 'dep/u.c', 'lag', 'new', 'new/q.c']);
+      for (const file of ['dep/l.c', 'dep/deps/bar/deep.c', 'dep/s.c', 'dep/u.c', 'new', 'new/q.c']) {
+        await call('POST', `/reviews/${id}/threads`, { anchor: { kind: 'lines', file, side: 'new', startLine: 1 }, kind: 'comment', body: 'see dep/m.c#L1' });
+        await call('GET', `/reviews/${id}/file?path=${file}&side=new`);
+        await mcp('get_hunk', { review: id, file });
+      }
+      await call('POST', `/reviews/${id}/refresh`, {});
+      await mcp('get_review', { review: id });
+      await mcp('list_threads', { review: id, status: 'all' });
+    }
+    await call('GET', '/reviews?project=app');
+    await call('GET', `/checkout?project=app${where === 'worktree' ? '&worktree=feature' : ''}`);
+
+    assert.deepEqual(roots.map(treeSig), before);
+    assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
+  });
+}

@@ -4,7 +4,8 @@ import { goOutdated } from './outdated.js';
 /**
  * Moves each non-outdated thread to where its lines now sit in `snap`.
  * mode 'reanchor' (refresh): unlocatable threads become outdated.
- * mode 'volatile' (uncommitted sweep): unlocatable threads are deleted and remembered in droppedThreads.
+ * mode 'volatile' (uncommitted sweep): unlocatable threads are deleted and remembered in droppedThreads, except inside a
+ * submodule whose contents cannot be shown (`submoduleNote`): nothing says their lines are gone, so they stay as they are.
  * `renames` maps new path -> old path between the previous and the new head. `round` is the round the anchors now belong to:
  * their `lines` and `linesHash` are re-read from that round's snapshot. On a range review (always a move to a new round)
  * the old anchor is kept in `pastAnchors` first, so the thread's position in every earlier round stays known; uncommitted
@@ -20,6 +21,7 @@ export async function followThreads(review, snap, mode, { renames = {}, round })
     if (!cache.has(key)) cache.set(key, await snap.lines(side, p));
     return cache.get(key);
   };
+  const hidden = mode === 'volatile' ? snap.files.filter((f) => f.submoduleNote).map((f) => `${f.path}/`) : [];
   const gone = new Set();
   const lose = (t) => {
     if (mode === 'volatile') { gone.add(t.id); report.dropped++; } else { goOutdated(t); report.outdated++; }
@@ -29,6 +31,7 @@ export async function followThreads(review, snap, mode, { renames = {}, round })
     const a = t.anchor;
     const file = toNew.get(a.file) ?? a.file;
     const f = snap.files.find((x) => x.path === file);
+    if (!f && hidden.some((dir) => file.startsWith(dir))) continue;
     if (a.kind === 'file') {
       if (!f) { lose(t); continue; }
       if (file !== a.file) report.moved++;

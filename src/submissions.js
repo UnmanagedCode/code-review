@@ -1,7 +1,7 @@
 import { attempt, Refusal } from './refusals.js';
 import { assertOpen, currentRound, inReview, viewReview, recipientRole } from './context.js';
 import { renderPrompt, renderGuidePrompt } from './prompt.js';
-import { verdictOf } from './rollup.js';
+import { hunkTally, verdictOf } from './rollup.js';
 import { touch } from './activity.js';
 import { anchorLabel, anchorView } from './anchor.js';
 import { startThread, needBody } from './threads.js';
@@ -98,13 +98,11 @@ async function draftRound(review, env, since) {
   if (uncommitted) {
     return { ...base, tally: { pending: 0, accepted: 0, rejected: 0 }, groups: { accepted: [], rejected: [] }, rejected: [], files: files?.map((f) => f.path) ?? null, pendingHunks: [] };
   }
-  const tally = { pending: 0, accepted: 0, rejected: 0 };
+  const tally = files ? hunkTally(review, files) : { pending: 0, accepted: 0, rejected: 0 };
   const pendingHunks = [];
   for (const f of files ?? []) {
     for (const h of f.hunks) {
-      const v = verdictOf(review, h.id);
-      tally[v]++;
-      if (v !== 'pending') continue;
+      if (verdictOf(review, h.id) !== 'pending') continue;
       const text = h.kind === 'text';
       const side = !text ? null : h.newLines > 0 ? 'new' : 'old';
       pendingHunks.push({ id: h.id, path: f.path, side, line: !text ? null : side === 'new' ? h.newStart : h.oldStart });

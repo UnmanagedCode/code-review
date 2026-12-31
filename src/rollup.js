@@ -16,9 +16,9 @@ export const tally = (threads) => ({
   outdated: threads.filter((t) => t.status === 'outdated').length,
 });
 
-const verdictTally = (review, hunks) => {
+const verdictTally = (review, hunkIds) => {
   const c = { pending: 0, accepted: 0, rejected: 0 };
-  for (const h of hunks) c[verdictOf(review, h.id)]++;
+  for (const id of hunkIds) c[verdictOf(review, id)]++;
   return c;
 };
 
@@ -31,7 +31,17 @@ export const hunkIdsOf = (files) => files.flatMap((f) => f.hunks.map((h) => h.id
  */
 export function storedHunkTally(review) {
   const ids = currentRound(review).hunkIds;
-  return ids ? verdictTally(review, ids.map((id) => ({ id }))) : null;
+  return ids ? verdictTally(review, ids) : null;
+}
+
+/**
+ * The verdict tally of a committed review whose snapshot lists `files`. While a submodule's contents cannot be shown
+ * (`submoduleNote`), the round's stored hunks and every stored verdict count too: what was decided inside it still stands.
+ */
+export function hunkTally(review, files) {
+  const ids = hunkIdsOf(files);
+  if (!files.some((f) => f.submoduleNote)) return verdictTally(review, ids);
+  return verdictTally(review, new Set([...ids, ...(currentRound(review).hunkIds ?? []), ...Object.keys(review.verdicts)]));
 }
 
 const sameIds = (a, b) => a.length === b.length && b.every((id) => a.includes(id));
@@ -51,9 +61,10 @@ export function fileStates(review, files) {
     return {
       path: f.path, oldPath: f.oldPath, status: f.status, binary: f.binary, tooLarge: Boolean(f.tooLarge),
       additions: f.additions, deletions: f.deletions, hunks: f.hunks.length,
-      verdicts: verdicts ? verdictTally(review, f.hunks) : null,
+      verdicts: verdicts ? verdictTally(review, hunkIds) : null,
       threads: tally(threads),
       unread: threads.reduce((n, t) => n + unreadOf(t), 0),
+      submodule: f.submodule ?? null, submoduleNote: f.submoduleNote ?? null,
       hunkIds, viewed: review.viewedFiles[f.path] !== undefined && sameIds(review.viewedFiles[f.path], hunkIds),
     };
   });
@@ -64,7 +75,7 @@ export function mergeBlockers(review, files) {
   const questions = review.threads.filter((t) => t.kind === 'question' && t.status === 'open').length;
   if (review.kind === 'uncommitted') return questions;
   const rejected = files
-    ? files.flatMap((f) => f.hunks).filter((h) => verdictOf(review, h.id) === 'rejected').length
+    ? hunkTally(review, files).rejected
     : Object.values(review.verdicts).filter((v) => v.verdict === 'rejected').length;
   return rejected + questions;
 }
@@ -73,9 +84,8 @@ export function mergeBlockers(review, files) {
 export function summarize(review, files, live) {
   const round = currentRound(review);
   const last = review.submissions[review.submissions.length - 1];
-  const hunks = files?.flatMap((f) => f.hunks) ?? null;
   let hunkCounts = null;
-  if (hunks) hunkCounts = review.kind === 'uncommitted' ? { total: hunks.length } : verdictTally(review, hunks);
+  if (files) hunkCounts = review.kind === 'uncommitted' ? { total: hunkIdsOf(files).length } : hunkTally(review, files);
   return {
     id: review.id, project: review.project, worktree: review.worktree, branch: review.branch,
     kind: review.kind, target: review.target, label: targetLabel(review), title: review.title, status: review.status,

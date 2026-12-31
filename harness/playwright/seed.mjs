@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER } from './resolve.mjs';
-import { lines } from '../../tests/_git.js';
+import { addSubmodule, bindRepo, commitReference, lines, makeRepo } from '../../tests/_git.js';
 import { editLines, world } from '../../tests/_world.js';
 
 const { bootServer } = await import(BROWSER);
@@ -39,6 +39,7 @@ const HL_BASE = `${HL_BASE_LINES.join('\n')}\n`;
 const HL_HEAD = `${HL_HEAD_LINES.join('\n')}\n`;
 
 export async function seed() {
+  const cleanups = [];
   const w = await world();
   let srv;
   try {
@@ -234,13 +235,43 @@ export async function seed() {
         b.commit({ 'blocked.js': reworded.replace('blocked3\n', 'blocked3 edited\n'), 'notes.md': '# Notes\n\nA second change.\n' }, 'edit blocked.js');
         return { synced: ids.synced.id, blocked: ids.blocked.id };
       },
+      /**
+       * Two range reviews of a submodule at `libs/foo` (on demand, so earlier steps never list them): in worktree `submodule` its
+       * reference moved to a commit that edits `src/a.c` and adds `src/new.c`, beside a project file `libs/zed.txt`; in worktree
+       * `submodule-missing` it names a commit no local copy has. Resolves {moved, missing} review ids.
+       */
+      async submodules() {
+        const lib = makeRepo({ dirName: 'lib' });
+        cleanups.push(() => lib.cleanup());
+        lib.commit({ 'src/a.c': lines(20, 'a') }, 'library');
+        const open = async (worktree, title, base) => (await call('POST', 'reviews', { project: 'app', worktree, kind: 'range', base, title })).review.id;
+        const ms = w.addWorktree('submodule');
+        addSubmodule(ms, lib, 'libs/foo');
+        const movedBase = ms.commit({}, 'add submodule');
+        bindRepo(path.join(ms.dir, 'libs/foo'), () => {}).commit({ 'src/a.c': lines(20, 'a').replace('a3\n', 'a3 edited\n'), 'src/new.c': 'n1\nn2\n' }, 'edit library');
+        ms.commit({ 'libs/zed.txt': 'z\n' }, 'move submodule');
+        const mm = w.addWorktree('submodule-missing');
+        addSubmodule(mm, lib, 'libs/foo');
+        const missingBase = mm.commit({}, 'add submodule');
+        commitReference(mm, 'libs/foo', 'b'.repeat(40));
+        // An edited and an untracked file inside, none committed there; the reference has not moved.
+        const md = w.addWorktree('submodule-dirty');
+        addSubmodule(md, lib, 'libs/foo');
+        md.commit({}, 'add submodule');
+        const dirty = bindRepo(path.join(md.dir, 'libs/foo'), () => {});
+        dirty.write('src/a.c', lines(20, 'a').replace('a3\n', 'a3 edited\n'));
+        dirty.write('src/new.c', 'n1\nn2\n');
+        md.write('libs/zed.txt', 'z\n');
+        const dirtyId = (await call('POST', 'reviews', { project: 'app', worktree: 'submodule-dirty', kind: 'uncommitted', title: 'Edits inside a submodule' })).review.id;
+        return { dirty: dirtyId, editDirty: (rel, content) => dirty.write(rel, content), moved: await open('submodule', 'Moved submodule', movedBase), missing: await open('submodule-missing', 'Unpushed submodule', missingBase) };
+      },
       /** Makes the fake cc refuse every exec as SYSTEM_UNREACHABLE (true) or run them again (false). */
       /** Commits files to a seeded worktree (`feature`, `syntax` or `guided`); a review of it changes only when refreshed. */
       commit: (name, files, message = 'change') => ({ feature: wt, syntax: sx, guided: gw })[name].commit(files, message),
       /** Adds a session to the fake cc (it shows up on the next page load). */
       session: (id, opts) => w.session(id, opts),
       systemDown(down) { w.cc.state.execHook = down ? () => ({ status: 502, body: { error: 'provider down', code: 'SYSTEM_UNREACHABLE' } }) : null; },
-      async close() { await srv.close(); w.cleanup(); },
+      async close() { await srv.close(); w.cleanup(); for (const f of cleanups) f(); },
     };
   } catch (e) {
     await srv?.close();

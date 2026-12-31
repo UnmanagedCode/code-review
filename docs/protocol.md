@@ -42,7 +42,7 @@ REST under `/api` (JSON), an SSE stream, and the cc MCP endpoint. Behaviour behi
     | `NO_COMMON_ANCESTOR` | the base shares no history with the new HEAD |
     | `DIFF_TOO_LARGE` | the history read to plan a commit base, or the rewritten range's diff, is over the size limit (`followBlocked` only) |
   - `groups` is `{total, accepted, rejected, pending, ungrouped, guideMe}` (the current round's groups; `ungrouped` counts hunks in no group, `null` while the snapshot is unreadable; `guideMe` is a boolean), or `null` on uncommitted reviews.
-  - `counts.hunks` is `{pending,accepted,rejected}`, or `{total}` for uncommitted reviews. While a file has a `submoduleNote`, it and `mergeBlockers` also count the round's stored hunks and every stored verdict, so it can exceed the sum of the FileStates' `verdicts`.
+  - `counts.hunks` is `{pending,accepted,rejected}`, or `{total}` for uncommitted reviews. On range and commit reviews, while a file has a `submoduleNote`, it and `mergeBlockers` also count the round's stored hunks and every stored verdict, so it can exceed the sum of the FileStates' `verdicts`.
   - `counts.threadStates` is `{awaitingHuman, verifyResolution, unsent, awaitingAgent}`: the open threads of every anchor by `Thread.state`. The four sum to `counts.threads.open`.
   - `unsent` (boolean): a Submit round would still send something (`unsentActivity` in `src/threadState.js`): true until the first round is delivered, then while there is human activity newer than the last delivered round.
   - `seq` and `lastViewedSeq`: the review's change counter and the point the human last viewed up to. UI-only: MCP json omits both.

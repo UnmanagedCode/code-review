@@ -59,7 +59,7 @@ Limitations:
 - The diff is old commit → new commit, so moving a submodule onto newer upstream code includes the upstream changes.
 - Moving a submodule's directory outdates the threads inside it; moved and bumped in one change, it shows every file deleted and added.
 - In a comparison, context cannot be expanded in a submodule whose reference is back at its base in the later round.
-- In a range or commit review, a citation of a file in a submodule the review does not change stays unresolved. An uncommitted review reads the checkout for the new side of line reads and for citations, so there such a file resolves, and so does one in a submodule whose contents cannot be shown.
+- In a range or commit review, a citation of a file in a submodule the review does not change stays unresolved. An uncommitted review reads the checkout for the new side of line reads and for citations, so there such a file resolves if it is in the checkout; the same goes for a file in a submodule whose contents cannot be shown.
 - The inbox's hunk count covers the hunks stored with the current round. A round stored without a submodule's hunks (by a version that does not list them, so any review open at the upgrade, or while the contents could not be read) leaves them out of that count until the review's next round.
 
 ## Verdicts and hunks

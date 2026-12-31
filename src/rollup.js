@@ -54,6 +54,7 @@ export function fileStates(review, files) {
       verdicts: verdicts ? verdictTally(review, f.hunks) : null,
       threads: tally(threads),
       unread: threads.reduce((n, t) => n + unreadOf(t), 0),
+      submodule: f.submodule ?? null, submoduleNote: f.submoduleNote ?? null,
       hunkIds, viewed: review.viewedFiles[f.path] !== undefined && sameIds(review.viewedFiles[f.path], hunkIds),
     };
   });

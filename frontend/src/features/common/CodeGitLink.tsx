@@ -20,14 +20,14 @@ export function CodeGitLink({ target, label }: { target: CodeGitTarget | null; l
   );
 }
 
-/** The open file's history in code-git, at the commit the diff's new side shows; none where that commit has no such file. */
+/** The open file's history in code-git, at the commit the diff's new side shows; none where that commit has no such file (a submodule's files are not in the project's commits). */
 export function CodeGitFileLink({ file }: { file: DiffFile }) {
   const ctx = useReviewCtx();
   const { review, commit } = ctx;
   // A commit filter from a link may be abbreviated: the review's commits give its full sha.
   const commits = useFetch(commit && !/^[0-9a-f]{40}$/.test(commit) ? () => ep.reviewCommits(ctx.id) : null, [ctx.id, commit]);
   const sha = shownHeadSha(ctx, commits.data?.commits);
-  const absent = file.status === 'deleted' || (review.kind === 'uncommitted' && (file.status === 'added' || file.status === 'renamed'));
+  const absent = file.submodule !== null || file.status === 'deleted' || (review.kind === 'uncommitted' && (file.status === 'added' || file.status === 'renamed'));
   const target = sha && !absent ? { project: review.project, worktree: review.worktree, commit: sha, path: file.path } : null;
   return <CodeGitLink target={target} label={`Open the history of ${file.path} in code-git`} />;
 }

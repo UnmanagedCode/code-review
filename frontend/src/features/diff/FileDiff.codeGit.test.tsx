@@ -42,9 +42,9 @@ test('an abbreviated commit filter links to its full sha from the review\'s comm
 });
 
 // Invariant: no link to a history the shown commit does not have.
-test('a deleted file, and an uncommitted review\'s added or renamed file, get no link', async () => {
+test('a deleted file, a file inside a submodule, and an uncommitted review\'s added or renamed file, get no link', async () => {
   const net = embed();
-  for (const [file, kind] of [[{ status: 'deleted' }, 'range'], [{ status: 'added' }, 'uncommitted'], [{ status: 'renamed', oldPath: 'b.ts' }, 'uncommitted']] as const) {
+  for (const [file, kind] of [[{ status: 'deleted' }, 'range'], [{ submodule: 'src' }, 'range'], [{ status: 'added' }, 'uncommitted'], [{ status: 'renamed', oldPath: 'b.ts' }, 'uncommitted']] as const) {
     const { unmount } = show(file, { review: review({ kind }) });
     await waitFor(() => expect(net.count('GET api/integrations')).toBe(1));
     await new Promise((r) => setTimeout(r, 0));

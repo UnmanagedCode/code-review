@@ -6,6 +6,7 @@ import { dedupeCopies, type ShownThread } from '@/lib/compare';
 import { decorateRows } from '@/lib/decorate';
 import { selectionText } from '@/lib/chip';
 import { collapseRows, type Row } from '@/lib/diffRows';
+import { contentsNotShown } from '@/lib/fileTree';
 import { languageFor } from '@/lib/highlight';
 import { onFile, onLines, rangeLabel, rangeMarks } from '@/lib/ranges';
 import { parseLines, useRoute } from '@/lib/route';
@@ -351,6 +352,7 @@ export function FileDiff({ onBack, extra }: { onBack?: () => void; extra?: React
         file={file} onBack={onBack} extra={extra} view={textFile && diffView.available ? diffView : undefined} options={textFile}
         onComment={enabled ? () => setComposingOn(file.path) : undefined} hunk={stepper.hunk}
       />
+      {file.submoduleNote && <p className="border-b px-3 py-2 text-sm text-muted-foreground">{contentsNotShown(file.submoduleNote)}</p>}
       {(fileThreads.length > 0 || fileTombstones.length > 0 || composingFile) && (
         <section aria-label="File threads" className="flex flex-col gap-2 border-b px-3 py-2 text-sm">
           {composingFile && <div ref={fileComposerRef}><Composer anchor={{ kind: 'file', file: file.path }} label="This file" onClose={() => setComposingOn(null)} /></div>}

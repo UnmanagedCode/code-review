@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDiff } from '../src/diff.js';
+import { parseDiff, gitlink, under } from '../src/diff.js';
 
 const Z = '0'.repeat(40);
 const A = 'a'.repeat(40);
@@ -142,4 +142,28 @@ test('the file-level hunk id depends on status even when blobs, modes and paths 
   assert.deepEqual([a.oldMode, a.newMode, a.oldBlob, a.newBlob, a.oldPath], [m.oldMode, m.newMode, m.oldBlob, m.newBlob, m.oldPath]);
   assert.notEqual(a.status, m.status);
   assert.notEqual(a.hunks[0].id, m.hunks[0].id);
+});
+
+const reference = (head, ...body) => parseDiff(`diff --git a/dep b/dep\n${head}--- a/dep\n+++ b/dep\n@@ -1 +1 @@\n${body.join('\n')}\n`)[0];
+
+test('gitlink names the commits of a submodule reference, moved, added, removed or only dirty, and nothing else', () => {
+  // Invariant: a reference is told by its mode, or by a text hunk without an index line; content that merely reads like one is a plain file.
+  const [from, to] = [`-Subproject commit ${A}`, `+Subproject commit ${B}`];
+  assert.deepEqual(gitlink(reference(`index ${A}..${B} 160000\n`, from, to)), { from: A, to: B });
+  assert.deepEqual(gitlink(reference(`new file mode 160000\nindex ${Z}..${B}\n`, to)), { from: null, to: B });
+  assert.deepEqual(gitlink(reference(`deleted file mode 160000\nindex ${A}..${Z}\n`, from)), { from: A, to: null });
+  assert.deepEqual(gitlink(reference('', from, `+Subproject commit ${A}-dirty`)), { from: A, to: A });
+  assert.equal(gitlink(reference(`index ${A}..${B} 100644\n`, from, to)), null);
+  assert.equal(gitlink(parseDiff(`diff --git a/o.js b/n.js\nrename from o.js\nrename to n.js\n`)[0]), null);
+});
+
+test('under puts a submodule\'s files below its path, with the hunk ids that path gives, and leaves its input alone', () => {
+  // Invariant: a file listed under a submodule has the ids it would have as a plain file at that path, file-level hunks included.
+  const own = `diff --git a/x.js b/x.js\nindex ${A}..${B} 100644\n--- a/x.js\n+++ b/x.js\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/o.js b/n.js\nrename from o.js\nrename to n.js\n`;
+  const files = parseDiff(own);
+  const before = structuredClone(files);
+  const moved = under('dep', files);
+  assert.deepEqual(moved, parseDiff(own.replace(/([ab])\/(\w+\.js)/g, '$1/dep/$2').replace(/(from|to) /g, '$1 dep/')));
+  assert.deepEqual([moved[1].path, moved[1].oldPath], ['dep/n.js', 'dep/o.js']);
+  assert.deepEqual(files, before);
 });

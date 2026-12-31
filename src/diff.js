@@ -66,6 +66,27 @@ function assignIds(f) {
   if (!f.hunks.length) f.hunks.push(fileLevelHunk(f));
 }
 
+const SUBPROJECT_RE = /^Subproject commit ([0-9a-f]+)(?:-dirty)?$/;
+
+/**
+ * The commits a submodule's reference row names, {from, to} (null on a side without the submodule), or null for any other
+ * file. git prints no mode and no `index` line for a submodule that is only dirty; a regular file with a text hunk always has one.
+ */
+export function gitlink(f) {
+  const [h] = f.hunks;
+  if (h?.kind !== 'text' || (f.oldMode !== '160000' && f.newMode !== '160000' && f.oldBlob)) return null;
+  const sha = (t) => h.lines.find((l) => l.t === t)?.text.match(SUBPROJECT_RE)?.[1] ?? null;
+  return { from: sha('del'), to: sha('add') };
+}
+
+/** Copies of a submodule's own `files` as entries of the project that has it at `dir`: paths prefixed, hunk ids redone (they hash the path). */
+export const under = (dir, files) => files.map((f) => {
+  const at = (p) => (p === null ? null : `${dir}/${p}`);
+  const moved = { ...f, path: at(f.path), oldPath: at(f.oldPath), hunks: f.hunks.filter((h) => h.kind === 'text').map((h) => ({ ...h })) };
+  assignIds(moved);
+  return moved;
+});
+
 /** Parses `git diff` unified output into files with hunks (see the architecture doc for shapes). */
 export function parseDiff(text) {
   const files = [];

@@ -219,3 +219,13 @@ test('the file composer is scrolled into view again when it reappears after a re
   expect(shown!.style.scrollMarginTop).toMatch(/px$/);
   spy.mockRestore();
 });
+
+// Invariant: the open reference row of a submodule says why its files are not listed; any other file says nothing of it.
+test('a submodule reference without its contents says why under the header', () => {
+  withRoute('libs/foo');
+  const { unmount } = renderDiff(<FileDiff />, diffFile({ path: 'libs/foo', submoduleNote: 'not here' }));
+  expect(screen.getByText('Submodule contents not shown: not here')).toBeTruthy();
+  unmount();
+  renderDiff(<FileDiff />, diffFile({ path: 'libs/foo' }));
+  expect(screen.queryByText(/Submodule contents not shown/)).toBeNull();
+});

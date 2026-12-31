@@ -11,8 +11,9 @@ export const MAX_UNTRACKED_FILES = 500;
  */
 export const MAX_UNLISTED_RESTAGE = 200;
 
-// Pinned so user git config (external diff, textconv, prefixes, relative paths) cannot change the parsed shape.
-export const DIFF_FLAGS = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--full-index', '-M', '--src-prefix=a/', '--dst-prefix=b/', '-U3'];
+// Pinned so user git config (external diff, textconv, prefixes, relative paths, submodule format) cannot change the parsed
+// shape, nor a repository's `ignore` setting hide a submodule's reference row.
+export const DIFF_FLAGS = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--full-index', '-M', '--src-prefix=a/', '--dst-prefix=b/', '-U3', '--submodule=short', '--ignore-submodules=none'];
 
 // GIT_OPTIONAL_LOCKS=0 stops `status` from refreshing .git/index, but `git diff <commit>` still rewrites it;
 // working-tree diffs therefore run against a private index copy (see SCAN).
@@ -88,7 +89,7 @@ const shq = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 // `bytes`: stdout stays a Buffer (scripts whose output is sliced by byte lengths).
 async function call(place, argv, what, { input, ok = [0], maxBuffer = MAX_DIFF_BYTES, env, readOnly, bytes = false } = {}) {
   const clean = cleanArgv(argv);
-  const r = await exec(place, clean.argv, { env: { ...BASE_ENV, ...env }, stdin: input, maxOutputBytes: maxBuffer, readOnly });
+  const r = await exec(place, clean.argv, { env: { ...BASE_ENV, ...place.env, ...env }, stdin: input, maxOutputBytes: maxBuffer, readOnly });
   if (clean.git && r.code === GIT_MISSING) {
     throw new Refusal('GIT_UNAVAILABLE', `git could not start on ${place.system}${place.remoteId ? `/${place.remoteId}` : ''} (not found)`);
   }
@@ -98,11 +99,20 @@ async function call(place, argv, what, { input, ok = [0], maxBuffer = MAX_DIFF_B
   throw Object.assign(new Error(`${what} failed: ${stderr.trim() || `exit ${r.code}`}`), { exitCode: r.code, stderr });
 }
 
-/** Runs git in the checkout at `place`. Resolves {code, stdout}; exit codes outside `ok` throw an Error carrying stderr. */
-export const run = (place, args, opts) => call(place, ['git', ...BASE_ARGS, '-C', place.path, ...args], `git ${args[0]}`, opts);
+// A place with `gitDir: true` is a git directory read without a worktree (a submodule's store under `modules/`). Both paths
+// are given because its `core.worktree` may name a directory that is gone, which fails every git command run in it.
+const GIT_DIR_ARGS = ['--git-dir=.', '--work-tree=.'];
+// In the script, not the environment: `cleanArgv` unsets the inherited variables before the script's first line.
+const GIT_DIR_ENV = 'GIT_DIR=. GIT_WORK_TREE=.; export GIT_DIR GIT_WORK_TREE\n';
+
+/**
+ * Runs git in the checkout at `place` ({system, remoteId, path}, and for a submodule `gitDir` and `env`, merged over the
+ * base environment). Resolves {code, stdout}; exit codes outside `ok` throw an Error carrying stderr.
+ */
+export const run = (place, args, opts) => call(place, ['git', ...BASE_ARGS, '-C', place.path, ...(place.gitDir ? GIT_DIR_ARGS : []), ...args], `git ${args[0]}`, opts);
 
 /** Runs a POSIX sh `script` on `place`'s system with `$1` = the checkout path and `args` after it. Same contract as `run`. */
-export const sh = (place, script, args = [], opts) => call(place, ['sh', '-c', script, 'sh', place.path, ...args], 'sh script', opts);
+export const sh = (place, script, args = [], opts) => call(place, ['sh', '-c', `${place.gitDir ? GIT_DIR_ENV : ''}${script}`, 'sh', place.path, ...args], 'sh script', opts);
 
 // Only a command that writes nothing may use these: they let cc's transport failures be retried. `run` and `sh` never retry.
 const read = (place, args, opts) => run(place, args, { ...opts, readOnly: true });
@@ -550,7 +560,7 @@ export async function isAncestor(place, a, b) {
 // with no diff prints no line, nor does $1 when it is missing from the store. The range's ends must resolve (exit 8 otherwise).
 const PATCH_IDS = `${CD}
 s=$1 f=$2 t=$3 n=$4
-LOG='log -p -m --first-parent --no-color --no-ext-diff --no-textconv --format=commit%x20%H'
+LOG='log -p -m --first-parent --no-color --no-ext-diff --no-textconv --submodule=short --ignore-submodules=none --format=commit%x20%H'
 { ${GIT} cat-file -e "$f^{commit}" && ${GIT} cat-file -e "$t^{commit}"; } 2>/dev/null || exit 8
 ${GIT} $LOG --no-walk "$s" 2>/dev/null | ${GIT} patch-id --stable || exit 8
 ${GIT} $LOG --max-count="$n" "$f..$t" | ${GIT} patch-id --stable || exit 8`;
@@ -574,6 +584,67 @@ export async function patchIds(place, sha, from, to, max) {
 
 /** Raw unified diff between two trees/commits. */
 export const diffBetween = (place, from, to, opts) => read(place, [...DIFF_FLAGS, from, to], opts).then((r) => r.stdout);
+
+// A submodule may be a partial clone, where git answers a missing object by fetching it (and writing it): no transport may run.
+const SUBMODULE_ENV = { GIT_ALLOW_PROTOCOL: 'none' };
+
+// Read-only. $1 the checkout, $2 and $3 the commits whose .gitmodules name the submodules, then per submodule: its path, its
+// path before a rename (else the same), its old and its new commit ('' = none on that side). Looks for a repository that has
+// both commits: the submodule's checkout, this worktree's `modules/`, then the main checkout's (what is left of a deleted worktree).
+// Prints per submodule "<w a checkout | g a git dir | m found, but a commit is missing | u none found>\0<its dir>\0<its empty tree>\0".
+// The reviewed content names submodules and may hold symlinks, so it could point a read at another repository: a checkout
+// must resolve to its own path, and a name must have no `..` component (git refuses such a name too).
+const FIND_SUBMODULES = `${CD}
+r=$(pwd -P) || exit 3
+own=$(${GIT} rev-parse --git-path modules) && common=$(${GIT} rev-parse --git-common-dir) || exit 4
+case $own in /*) ;; *) own=$r/$own ;; esac
+case $common in /*) ;; *) common=$r/$common ;; esac
+names=
+for c in "$1" "$2"; do names="$names
+$(${GIT} config --blob "$c:.gitmodules" --get-regexp '^submodule\\..*\\.path$' 2>/dev/null)"; done
+shift 2
+unset GIT_DIR GIT_WORK_TREE
+set -f
+IFS='
+'
+# --work-tree: as for a \`gitDir\` place, the store's core.worktree may be gone.
+has() { found=1; for s in "$old" "$new"; do [ -z "$s" ] || ${GIT} --git-dir="$1" --work-tree=. cat-file -e "$s^{commit}" 2>/dev/null || return 1; done; }
+find() {
+  d=$r/$path
+  # Without its own .git, git run there would answer for the parent repository.
+  if [ -e "$d/.git" ] && [ "$(cd -- "$d" 2>/dev/null && pwd -P)" = "$d" ] && g=$(${GIT} -C "$d" rev-parse --absolute-git-dir 2>/dev/null) && has "$g"; then how=w at=$d; return; fi
+  for l in $names "submodule.$path.path $path"; do
+    n=
+    for p in "$path" "$was"; do case $l in "submodule."*".path $p") n=\${l#submodule.}; n=\${n%".path $p"} ;; esac; done
+    case /$n/ in //|*/../*) continue ;; esac
+    for g in "$own/$n" "$common/modules/$n"; do
+      if [ -d "$g/objects" ] && has "$g"; then how=g at=$g; return; fi
+    done
+  done
+  how=\${found:+m} at=
+}
+while [ "$#" -gt 0 ]; do path=$1 was=$2 old=$3 new=$4; shift 4
+  found= how= at= e=
+  find
+  [ -z "$at" ] || e=$(${GIT} --git-dir="$g" --work-tree=. hash-object -t tree --stdin </dev/null) || exit 4
+  printf '%s\\0%s\\0%s\\0' "\${how:-u}" "$at" "$e"
+done`;
+
+/**
+ * The local repository of each submodule in `links` ([{path, oldPath, from, to}], commits null on a side without it), as the
+ * .gitmodules of `commits` ([from, to]) name them, in one read-only call. Per link: {place, emptyTree}, or
+ * {missing: 'repository' | 'commit'}. The places never fetch.
+ */
+export async function findSubmodules(place, commits, links) {
+  const args = links.flatMap(({ path, oldPath, from, to }) => [path, oldPath ?? path, from ?? '', to ?? '']);
+  const out = (await readSh(place, FIND_SUBMODULES, [...commits, ...args], { env: SUBMODULE_ENV })).stdout.split('\0');
+  if (out.length !== links.length * 3 + 1) throw new Error(`submodules: ${out.length - 1} fields for ${links.length} submodules`);
+  return links.map((_, i) => {
+    const [how, path, emptyTree] = out.slice(i * 3, i * 3 + 3);
+    if (!path) return { missing: how === 'm' ? 'commit' : 'repository' };
+    return { place: { system: place.system, remoteId: place.remoteId, path, gitDir: how === 'g', env: SUBMODULE_ENV }, emptyTree };
+  });
+}
 
 // One line per argument: its lstat size (`ls -ldn` reports a symlink itself), or `-` when it does not exist.
 // Names are never echoed, so a newline in one cannot shift the lines.
@@ -643,7 +714,7 @@ export async function readWorktreeFile(place, rel) {
 const OLD_LINE_COUNTS = `${CD}
 e=$(${GIT} hash-object -t tree --stdin </dev/null) || exit 4
 b=$1; shift
-exec ${GIT} diff --numstat -z --no-renames --no-color --no-ext-diff --no-textconv --no-relative "$e" "$b" -- "$@"`;
+exec ${GIT} diff --numstat -z --no-renames --no-color --no-ext-diff --no-textconv --no-relative --ignore-submodules=none "$e" "$b" -- "$@"`;
 
 /** Line counts of `paths` at commit `sha`: Map path -> count (null when git counts it binary); absent paths are left out. */
 export async function lineCountsAt(place, sha, paths) {

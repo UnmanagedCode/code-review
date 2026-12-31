@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { world, HUMAN, editLines } from './_world.js';
+import { makeRepo, bindRepo, addSubmodule, initSubmodules, commitReference, lines } from './_git.js';
 import { tempStore } from './_store.js';
 import { start } from '../server.js';
 import * as reviews from '../src/reviews.js';
@@ -199,6 +200,59 @@ test('an uncommitted review\'s detail, summary and diff cost exactly two execs, 
   await budget();
   const stored = store.read(uncommitted.id).threads.map((t) => [t.anchor.side, t.anchor.startLine]);
   assert.deepEqual(stored, [['new', 6], ['old', 5], ['new', 2]]);
+});
+
+test('a changed submodule costs a committed read two execs more the first time and none after; one line-count exec per repository', async (t) => {
+  // Invariant: a cold read adds one lookup for every submodule together and one diff per readable submodule, and is then cached.
+  w = await world();
+  const lib = makeRepo();
+  t.after(() => lib.cleanup());
+  lib.commit({ 'l.c': lines(9, 'l') });
+  for (const at of ['dep', 'dep2']) addSubmodule(w.repo, lib, at);
+  w.repo.commit({}, 'add submodules');
+  const wt = w.addWorktree();
+  initSubmodules(wt);
+  const edit = (at, text) => bindRepo(path.join(wt.dir, at), () => {}).commit({ 'l.c': lines(9, 'l').replace('l2\n', text) });
+  edit('dep', 'one\n');
+  wt.commit({}, 'bump one');
+  const base = wt.git('rev-parse', 'HEAD~1');
+  const one = ok(await reviews.openReview({ project: 'app', worktree: 'feature', base }, HUMAN)).review;
+  edit('dep', 'one again\n');
+  edit('dep2', 'two\n');
+  const head = wt.commit({}, 'bump both');
+  await store.mutate(one.id, (rv) => { rv.rounds[0] = { ...rv.rounds[0], headSha: head }; }); // a round this process never built
+  const cold = await counted(() => reviews.getReview(one.id));
+  assert.deepEqual(ok(cold.value).files.map((f) => f.path), ['dep', 'dep/l.c', 'dep2', 'dep2/l.c']);
+  assert.equal(cold.execs.length, 2 + 1 + 2);
+  assert.equal((await counted(() => reviews.getReview(one.id))).execs.length, 1);
+  const first = await counted(() => reviews.diff(one.id, {}));
+  assert.deepEqual(ok(first.value).files.map((f) => f.lineCount), Array.from({ length: 4 }, (_, i) => (i % 2 ? { old: 9, new: 9 } : { old: 1, new: 1 })));
+  assert.ok(first.execs.length <= 1 + 3, `${first.execs.length} execs`);
+  assert.equal((await counted(() => reviews.diff(one.id, {}))).execs.length, 1);
+});
+
+test('unreadable submodules are asked about again on every read, at one lookup, plus one diff where a repository was found', async (t) => {
+  // Invariant: what a later read may answer is not cached, and costs a fixed number of execs.
+  t.mock.method(console, 'warn', () => {});
+  w = await world();
+  const lib = makeRepo();
+  t.after(() => lib.cleanup());
+  lib.commit({ 'l.c': 'l1\n' });
+  const dep = addSubmodule(w.repo, lib, 'dep');
+  w.repo.commit({}, 'add');
+  dep.commit({ 'l.c': 'l2\n' });
+  w.repo.commit({}, 'readable');
+  const readable = w.repo.git('rev-parse', 'HEAD');
+  const unreachable = commitReference(w.repo, 'nowhere', 'a'.repeat(40));
+  const missing = commitReference(w.repo, 'dep', 'b'.repeat(40));
+  const cost = async (sha, execs) => {
+    const { id } = ok(await reviews.openReview({ project: 'app', kind: 'commit', sha }, HUMAN)).review;
+    for (let i = 0; i < 2; i++) assert.equal((await counted(() => reviews.getReview(id))).execs.length, execs, sha);
+  };
+  await cost(unreachable, 3);
+  await cost(missing, 3);
+  w.cc.state.execHook = (b) => (b.argv.includes(dep.dir) && b.argv.includes('--full-index') ? { status: 200, body: { exitCode: 128, stdout: '', stderr: '' } } : null);
+  await cost(readable, 4);
 });
 
 test('/checkout costs one exec, one location and one worktrees lookup', async () => {

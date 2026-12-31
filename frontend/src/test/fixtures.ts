@@ -15,7 +15,7 @@ export const review = (over: Partial<ReviewSummary> = {}): ReviewSummary => ({
 
 export const fileState = (over: Partial<FileState> = {}): FileState => ({
   path: 'src/a.ts', oldPath: null, status: 'modified', binary: false, tooLarge: false, additions: 2, deletions: 1, hunks: 1,
-  verdicts: { pending: 1, accepted: 0, rejected: 0 }, threads: { open: 0, resolved: 0, outdated: 0 }, unread: 0, hunkIds: ['h1'], viewed: false, sig: 's-1', ...over,
+  verdicts: { pending: 1, accepted: 0, rejected: 0 }, threads: { open: 0, resolved: 0, outdated: 0 }, unread: 0, submodule: null, submoduleNote: null, hunkIds: ['h1'], viewed: false, sig: 's-1', ...over,
 });
 
 export const lines = (spec: string): DiffLine[] => {

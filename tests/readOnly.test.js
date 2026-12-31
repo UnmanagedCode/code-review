@@ -10,7 +10,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { world, editLines } from './_world.js';
-import { lines, makeRepo } from './_git.js';
+import { lines, makeRepo, bindRepo, addSubmodule, initSubmodules } from './_git.js';
 import { tempStore } from './_store.js';
 import { start } from '../server.js';
 
@@ -328,6 +328,65 @@ test('reads that follow a rebase (a branch base, an all-hex branch base, a fork-
   assert.equal((await call('GET', `/reviews/${ids.own}`)).review.target.base, co.git('rev-parse', 'HEAD~1'));
   assert.equal((await call('GET', `/reviews/${ids.hex}`)).review.target.base, 'deadbeef', 'the all-hex branch base followed as a ref');
   await call('GET', '/inbox');
+
+  assert.deepEqual(roots.map(treeSig), before);
+  assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');
+});
+
+test('every read route leaves a project with submodules, their checkouts and their stores untouched', async () => {
+  // Invariant: reading a moved submodule (from its checkout) and a removed one (from the store left under `modules/`), and an
+  // uncommitted review of a submodule with edits, untracked files and a stat-dirty index, writes nothing in the project's
+  // tree, any submodule's, a linked worktree's or the common git dir, or TMPDIR.
+  w = await world();
+  w.session('s-agent');
+  const lib = makeRepo();
+  cleanups.push(() => lib.cleanup());
+  lib.commit({ 'l.c': lines(9, 'l'), 'm.c': 'm1\n' });
+  addSubmodule(w.repo, lib, 'dep');
+  addSubmodule(w.repo, lib, 'old');
+  const first = w.repo.commit({}, 'add submodules');
+  const co = w.addWorktree();
+  initSubmodules(co);
+  const dep = bindRepo(path.join(co.dir, 'dep'), () => {});
+  dep.commit({ 'l.c': lines(9, 'l').replace('l2\n', 'l2 edited\n') });
+  co.git('rm', '-q', 'old');
+  co.commit({}, 'bump and remove');
+  const ids = {};
+  for (const kind of ['range', 'commit', 'uncommitted']) {
+    ids[kind] = (await call('POST', '/reviews', { project: 'app', worktree: 'feature', kind, ...(kind === 'range' ? { base: first } : {}) })).review.id;
+  }
+  dep.commit({ 'n.c': 'n1\n' });
+  co.commit({}, 'bump again');
+  dep.write('l.c', 'live\n');
+  dep.write('u.c', 'untracked\n');
+  const future = new Date(Date.now() + 5000);
+  fs.utimesSync(path.join(dep.dir, 'm.c'), future, future);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-ro-tmp-'));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  w.cc.state.execEnv = { TMPDIR: tmp };
+  const roots = [w.repo.dir, co.dir];
+  const before = roots.map(treeSig);
+
+  await call('POST', `/reviews/${ids.range}/refresh`, {});
+  for (const id of [ids.range, ids.commit]) {
+    const { files } = await call('GET', `/reviews/${id}/diff`);
+    assert.ok(['dep/l.c', 'old/l.c'].every((p) => files.some((f) => f.path === p)), files.map((f) => f.path).join());
+    for (const [file, side] of [['dep/l.c', 'new'], ['old/l.c', 'old']]) {
+      await call('GET', `/reviews/${id}/file?path=${file}&side=${side}`);
+      await call('POST', `/reviews/${id}/threads`, { anchor: { kind: 'lines', file, side, startLine: 2 }, kind: 'comment', body: 'see dep/m.c#L1' });
+      await mcp('get_hunk', { review: id, file });
+    }
+    await call('GET', `/reviews/${id}`);
+    await mcp('get_review', { review: id });
+    await mcp('list_threads', { review: id, status: 'all' });
+  }
+  await call('GET', `/reviews/${ids.range}/diff?round=1`);
+  await call('GET', `/reviews/${ids.range}/compare?from=1&to=2`);
+  await call('GET', `/reviews/${ids.range}/diff?commit=${co.git('rev-parse', 'HEAD')}`);
+  assert.deepEqual((await call('GET', `/reviews/${ids.uncommitted}`)).files.map((f) => f.path), ['dep']);
+  await call('GET', `/reviews/${ids.uncommitted}/diff`);
+  await call('GET', '/reviews?project=app');
+  await call('GET', '/checkout?project=app&worktree=feature');
 
   assert.deepEqual(roots.map(treeSig), before);
   assert.deepEqual(fs.readdirSync(tmp), [], 'no private dir left in TMPDIR');

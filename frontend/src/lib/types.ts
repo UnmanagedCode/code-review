@@ -47,6 +47,10 @@ export interface FileState {
   binary: boolean; tooLarge: boolean; additions: number; deletions: number; hunks: number;
   verdicts: { pending: number; accepted: number; rejected: number } | null;
   threads: ThreadCounts; unread: number;
+  /** Path of the innermost submodule the file is in; null for the project's own files and its submodules' reference rows. */
+  submodule: string | null;
+  /** On a submodule's reference row: why its changed files are not listed. */
+  submoduleNote: string | null;
   /** The file's current hunk ids, in order. */
   hunkIds: string[];
   /** The human marked the file viewed and none of its hunks changed since. Always false off the live round. */

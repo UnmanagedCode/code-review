@@ -1193,6 +1193,20 @@
                   },
                   "unread": {
                     "type": "integer"
+                  },
+                  "submodule": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Path of the submodule the file is in."
+                  },
+                  "submoduleNote": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Why this submodule's changed files are not listed."
                   }
                 },
                 "required": [
@@ -1206,7 +1220,9 @@
                   "hunks",
                   "verdicts",
                   "threads",
-                  "unread"
+                  "unread",
+                  "submodule",
+                  "submoduleNote"
                 ],
                 "additionalProperties": false
               }

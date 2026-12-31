@@ -204,13 +204,33 @@ for (const [how, lose, where] of [['removed', remove, 'worktree'], ['emptied', e
   });
 }
 
+test('a kept snapshot whose submodule lost only its base commit is read from a store that still has both', async () => {
+  // Invariant: a snapshot is served only while the place it was read from has the old commit as well as the new one.
+  const { foo: mainFoo } = await withSubmodule();
+  const { wt, foo } = worktree();
+  const old = foo.commit({ 'u.c': lines(6, 'base') });
+  const base = wt.commit({}, 'base');
+  const next = foo.commit({ 'u.c': lines(6, 'base').replace('base2\n', 'two\n') });
+  wt.commit({}, 'bump');
+  mainFoo.git('fetch', '-q', foo.dir, 'HEAD');
+  const { id } = await open({ base });
+  const before = await filesOf(id);
+  fs.rmSync(path.join(foo.git('rev-parse', '--absolute-git-dir'), 'objects', old.slice(0, 2), old.slice(2)));
+  assert.throws(() => foo.git('cat-file', '-e', old));
+  foo.git('cat-file', '-e', next);
+  assert.equal(ok(await reviews.fileLines(id, { path: 'libs/foo/u.c', side: 'old', start: 2, end: 2 })).lines[0].text, 'base2');
+  assert.deepEqual(fileOf(ok(await reviews.diff(id, {})).files, 'libs/foo/u.c').lineCount, { old: 6, new: 6 });
+  assert.deepEqual(await filesOf(id), before);
+});
+
 test('decisions inside a submodule whose contents are gone keep counting in the inbox, the list, the review and the prompt, until a refresh', async () => {
   // Invariant: losing a submodule's copy after the review was read gives the reference row with its note, never an error, and
-  // changes no tally and no blocker; only an explicit refresh resets the verdicts inside, and says so.
+  // changes no tally (an undecided hunk inside still counts as pending) and no blocker; only an explicit refresh resets the
+  // verdicts inside, and says so.
   await withSubmodule();
   w.session('s-a');
   const { wt, foo } = worktree();
-  foo.commit(EDIT);
+  foo.commit({ ...EDIT, 'keep.c': 'k1\nk2 edited\n' }); // the hunk in keep.c stays undecided
   wt.commit({ 'z.txt': 'z\n' }, 'bump');
   const { id } = await open({ recipient: 's-a' });
   const [bad] = await hunksOf(id, 'libs/foo/src/a.c');
@@ -227,7 +247,7 @@ test('decisions inside a submodule whose contents are gone keep counting in the 
       blockers: [listed.mergeBlockers, review.mergeBlockers, body.structured.review.mergeBlockers],
     };
   };
-  const agreed = { hunks: Array(5).fill({ pending: 2, accepted: 1, rejected: 1 }), blockers: [1, 1, 1] };
+  const agreed = { hunks: Array(5).fill({ pending: 3, accepted: 1, rejected: 1 }), blockers: [1, 1, 1] };
   assert.deepEqual(await everywhere(), agreed);
 
   remove(foo.git('rev-parse', '--absolute-git-dir'));
@@ -235,7 +255,9 @@ test('decisions inside a submodule whose contents are gone keep counting in the 
   assert.deepEqual(ok(await reviews.diff(id, {})).files.map((f) => [f.path, f.submoduleNote]), [[FOO, COMMIT_MISSING], ['z.txt', null]]);
   assert.equal((await reviews.fileLines(id, { path: 'libs/foo/src/a.c' })).code, 'FILE_NOT_IN_DIFF');
   assert.deepEqual(await everywhere(), agreed);
-  assert.match(ok(await previewSubmission(id)).recap.text, /1 accepted, 1 rejected, 2 not reviewed yet/);
+  const { recap } = ok(await previewSubmission(id));
+  assert.match(recap.text, /1 accepted, 1 rejected, 3 not reviewed yet/);
+  assert.deepEqual(recap.undecided.map((u) => u.path), [FOO, 'z.txt'], 'only a listed hunk can be gone to');
   await store.mutate(id, async (rv) => { rv.rounds[0].hunkIds = null; }); // a round stored before ids were kept
   assert.deepEqual((await everywhere()).blockers, [1, 1, 1]);
 

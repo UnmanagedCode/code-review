@@ -161,17 +161,20 @@ case $i in /*) ;; *) i=$PWD/$i ;; esac
 case $o in /*) ;; *) o=$PWD/$o ;; esac`;
 
 const DIFF = DIFF_FLAGS.map(shq).join(' ');
+// A working-tree diff asks `git status` in each submodule, where this setting could hide one that only has untracked files.
+const TREE_DIFF = `-c status.showUntrackedFiles=normal ${DIFF}`;
 
-// First call of an uncommitted snapshot. $1 the checkout, $2 the private dir id, $3 the diff limit, $4 the output cap.
+// First call of an uncommitted snapshot. $1 the checkout, $2 the private dir id, $3 the diff limit, $4 the output cap, $5 the
+// commit or tree to diff against ('' = HEAD, or the empty tree on an unborn branch).
 // Makes `<base>/cr-index-<id>` with a copy of the index carrying the original's exact times (`touch -r`, so git's
 // racy-clean decisions on it are the original's own; a missing index is not copied), diffs the working tree against
-// HEAD (or the empty tree) on that copy and lists untracked paths. Removes the dir on every failure after creating it.
-// Prints "<dir>\0<objects>\0<head>\0<tracked bytes>\0<others bytes>\0", then the tracked diff and the `ls-files -z` list.
+// that base on the copy and lists untracked paths. Removes the dir on every failure after creating it.
+// Prints "<dir>\0<objects>\0<base>\0<tracked bytes>\0<others bytes>\0", then the tracked diff and the `ls-files -z` list.
 const SCAN = `[ -e "$1" ] || exit ${PATH_MISSING}
 cd -- "$1" || exit 3
-x=$2 max=$3 cap=$4
+x=$2 max=$3 cap=$4 h=$5
 ${TEMP_BASE}
-h=$(${GIT} rev-parse --verify --quiet 'HEAD^{commit}') || h=$(${GIT} hash-object -t tree --stdin </dev/null) || exit 4
+[ -n "$h" ] || h=$(${GIT} rev-parse --verify --quiet 'HEAD^{commit}') || h=$(${GIT} hash-object -t tree --stdin </dev/null) || exit 4
 d=$t/cr-index-$x
 mkdir -m 700 -- "$d" || exit 5
 trap 'rm -rf -- "$d" || echo "${LEFT_MARK}" >&2' EXIT
@@ -181,7 +184,7 @@ if [ -e "$i" ] || [ -L "$i" ]; then
   { cp -P -- "$i" "$d/index" && touch -r "$i" "$d/index"; } || exit 6
 fi
 GIT_INDEX_FILE=$d/index; export GIT_INDEX_FILE
-${GIT} ${DIFF} "$h" > "$d/tracked" || ${INDEX_OR_FAIL}
+${GIT} ${TREE_DIFF} "$h" > "$d/tracked" || ${INDEX_OR_FAIL}
 ${GIT} ls-files --others --exclude-standard -z > "$d/others" || exit 8
 a=$(($(wc -c < "$d/tracked"))) && b=$(($(wc -c < "$d/others"))) || exit 8
 [ "$a" -le "$max" ] && [ "$b" -le "$max" ] && [ $((a + b + 65536)) -le "$cap" ] || exit 9
@@ -256,7 +259,7 @@ while [ "$n" -gt 0 ]; do f=$1; shift; n=$((n - 1)); read -r m sha <&3
   esac >> "$d/meta"
 done
 exec 3<&-
-[ -z "$staged" ] || ${GIT} ${DIFF} "$h" > "$d/tracked" || exit 8
+[ -z "$staged" ] || ${GIT} ${TREE_DIFF} "$h" > "$d/tracked" || exit 8
 sum=0 defer=
 while [ "$u" -gt 0 ]; do f=$1; shift; u=$((u - 1))
   if ! size "$f"; then echo -
@@ -348,17 +351,17 @@ export const discardTemp = (place, dir) => removeTemp(place, dir).catch((e) => {
 });
 
 /**
- * First of the two calls of an uncommitted snapshot: the tracked diff on a private index copy and the untracked list.
- * Resolves {dir, objects, head, tracked (diff text), others (paths)}; the private dir is left for `finishWorktree`.
+ * First of the two calls of an uncommitted snapshot: the tracked diff against `base` (default HEAD) on a private index copy
+ * and the untracked list. Resolves {dir, objects, head (the sha diffed against), tracked (diff text), others (paths)}; the private dir is left for `finishWorktree`.
  * A missing checkout is CHECKOUT_GONE; a bad TMPDIR TEMP_UNUSABLE; output over the limit DIFF_TOO_LARGE.
  */
-export async function scanWorktree(place, { maxDiffBytes }) {
+export async function scanWorktree(place, { maxDiffBytes, base = '' }) {
   const id = randomBytes(12).toString('hex');
   if (!ID_RE.test(id)) throw new Error(`bad private dir id ${id}`);
   const cap = outputCap(maxDiffBytes);
   let r;
   try {
-    r = await call(place, ['sh', '-c', SCAN, 'sh', place.path, id, String(maxDiffBytes), String(cap)], 'sh script',
+    r = await call(place, ['sh', '-c', SCAN, 'sh', place.path, id, String(maxDiffBytes), String(cap), base], 'sh script',
       { ok: [0, PATH_MISSING, 5, 6, 7, 9, INDEX_ODD], maxBuffer: cap, bytes: true });
   } catch (e) {
     // 3, 4 and 8 end before the dir exists or with the trap removing it; anything else (the exec failed, an unknown

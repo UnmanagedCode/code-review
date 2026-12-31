@@ -1,5 +1,6 @@
 // Submodule check: a submodule's reference row sits directly above the folder of its files, which open and take a line comment and a
-// verdict; without its contents the row and its diff say why.
+// verdict; without its contents the row and its diff say why. Uncommitted edits inside show as the changed files alone, and a
+// comment on one follows its line.
 // Own seeded world (seed.mjs). Run: CC_PROJECTS_ROOT=<root> node harness/playwright/submodules.mjs   (needs `npm install` first, for frontend/dist)
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -7,11 +8,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER } from './resolve.mjs';
 import { seed } from './seed.mjs';
+import { lines } from '../../tests/_git.js';
 
 const { withPage } = await import(BROWSER);
 const outDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out');
 mkdirSync(outDir, { recursive: true });
 const HOST_URLS = /pluginBridge\.js|pluginTheme\.css/;
+const EDITED = lines(20, 'a').replace('a3\n', 'a3 edited\n');
 const ACCEPTED_SUMMARY = /^@@.*accepted$/;
 
 const world = await seed();
@@ -64,6 +67,29 @@ await withPage(async (_page, { browser }) => {
       assert.equal(stored.verdicts.accepted, 1, `${label}: the verdict was stored`);
       await verdict.getByRole('button', { name: 'Clear' }).click(); // undecided again for the next configuration
       await verdict.getByRole('button', { name: 'Accept', exact: true }).waitFor();
+
+      submodules.editDirty('src/a.c', EDITED);
+      await page.goto(submoduleUrl(submodules.dirty, 'submodule-dirty'));
+      await nav.locator('a[title="libs/foo/src/new.c"]').waitFor();
+      const dirtyRows = await nav.locator('li > a, li > button').evaluateAll((els) => els.map((e) => e.title || e.textContent.trim()));
+      console.log(`${label}: dirty rows ${dirtyRows.join(' | ')}`);
+      assert.ok(!dirtyRows.includes('libs/foo'), `${label}: no reference row for a submodule that did not move`);
+      assert.deepEqual(dirtyRows.filter((r) => !r.endsWith('/')), ['libs/foo/src/a.c', 'libs/foo/src/new.c', 'libs/zed.txt']);
+      await shot('dirty-tree');
+      await nav.locator('a[title="libs/foo/src/a.c"]').click();
+      await page.getByRole('grid', { name: 'Changes in libs/foo/src/a.c' }).getByText('a3 edited').waitFor();
+      await page.locator('[data-cell="new:3"]').click();
+      const dirtyMessage = `Uncommitted on ${vp} ${scheme}`;
+      await composer.getByRole('textbox', { name: 'Message' }).fill(dirtyMessage);
+      await composer.getByRole('button', { name: 'Post' }).click();
+      await page.getByRole('article', { name: 'comment thread' }).filter({ hasText: dirtyMessage }).waitFor();
+      submodules.editDirty('src/a.c', `top\n${EDITED}`);
+      await page.reload();
+      await page.getByRole('grid', { name: 'Changes in libs/foo/src/a.c' }).getByText('top', { exact: true }).waitFor();
+      await page.getByRole('article', { name: 'comment thread' }).filter({ hasText: dirtyMessage }).waitFor();
+      const followed = (await world.call('GET', `reviews/${submodules.dirty}/diff?file=libs/foo/src/a.c`)).files[0].threads.find((t) => t.messages[0].body === dirtyMessage);
+      assert.equal(followed.anchor.startLine, 4, `${label}: the comment followed its line`);
+      await shot('dirty-file');
 
       await page.goto(submoduleUrl(submodules.missing, 'submodule-missing'));
       const note = /^Submodule contents not shown: a commit the reference names is not in the local copy of the submodule$/;

@@ -341,8 +341,8 @@ async function submoduleProject(inWorktree, tag) {
   const upstream = (files) => { const r = makeRepo(); cleanups.push(() => r.cleanup()); r.commit(files); return r; };
   // Line counts are cached per commit across tests, so each case has content of its own.
   const [before, after] = [lines(9, tag), lines(9, tag).replace(`${tag}2\n`, 'edited\n')];
-  const inner = upstream({ 'deep.c': before });
-  const lib = upstream({ 'l.c': before, 'm.c': 'm1\n' });
+  const inner = upstream({ 'deep.c': before, 'k.c': 'k1\n', 'r.c': 'r1\n' });
+  const lib = upstream({ 'l.c': before, 'm.c': 'm1\n', 'r.c': 'r1\n' });
   const plain = upstream({ 'p.c': before });
   const added = upstream({ 'q.c': before }); // its own, or git shows `old` renamed to `new`
   addSubmodule(lib, inner, 'deps/bar');
@@ -374,8 +374,8 @@ async function submoduleProject(inWorktree, tag) {
 for (const where of ['main', 'worktree', 'deleted worktree']) {
   test(`every read route leaves a project with submodules untouched, its stores and upstreams included (${where})`, async () => {
     // Invariant: reading a moved, a nested, an added, a removed and a lagging submodule, from its checkout, from the store a
-    // removal or a deleted worktree leaves, and in an uncommitted review of one with edits, untracked files and a stat-dirty
-    // index, writes nothing in the project, any submodule, any git dir or TMPDIR, and leaves the upstreams alone.
+    // removal or a deleted worktree leaves, and in an uncommitted review from the working trees of a dirty one and the dirty one
+    // inside it (edits, untracked files, a path to restage, a stale index), writes nothing in the project, any submodule, any git dir or TMPDIR, and leaves the upstreams alone.
     w = await world();
     w.session('s-agent');
     const deleted = where === 'deleted worktree';
@@ -394,10 +394,15 @@ for (const where of ['main', 'worktree', 'deleted worktree']) {
       w.repo.git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init', '--recursive', 'dep', 'new');
       co.destroy();
     } else {
-      dep.write('l.c', 'live\n');
-      dep.write('u.c', 'untracked\n');
+      // In the submodule and in the one inside it: a tracked edit, an untracked file, a restaged `rm --cached` path, a stale index.
       const future = new Date(Date.now() + 5000);
-      fs.utimesSync(path.join(dep.dir, 'm.c'), future, future);
+      for (const [dir, edited, stale] of [['dep', 'l.c', 'm.c'], ['dep/deps/bar', 'deep.c', 'k.c']]) {
+        const sub = bindRepo(path.join(co.dir, dir), () => {});
+        sub.write(edited, `live\n${lines(9, 'x')}`);
+        sub.write('u.c', 'untracked\n');
+        sub.git('rm', '--cached', '-q', 'r.c');
+        fs.utimesSync(path.join(sub.dir, stale), future, future);
+      }
     }
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-ro-tmp-'));
     cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -428,8 +433,17 @@ for (const where of ['main', 'worktree', 'deleted worktree']) {
     await call('GET', `/reviews/${ids.range}/diff?commit=${head}`);
     await call('GET', `/reviews/${ids.uncommitted}`);
     if (!deleted) {
-      const live = (await call('GET', `/reviews/${ids.uncommitted}/diff`)).files.map((f) => f.path);
-      assert.ok(live.includes('dep') && !live.includes('dep/l.c'), live.join());
+      const id = ids.uncommitted;
+      const live = (await call('GET', `/reviews/${id}/diff`)).files.map((f) => f.path);
+      assert.deepEqual(live, ['dep/deps/bar/deep.c', 'dep/deps/bar/u.c', 'dep/l.c', 'dep/u.c', 'lag']);
+      for (const file of ['dep/l.c', 'dep/deps/bar/deep.c', 'dep/u.c']) {
+        await call('POST', `/reviews/${id}/threads`, { anchor: { kind: 'lines', file, side: 'new', startLine: 1 }, kind: 'comment', body: 'see dep/m.c#L1' });
+        await call('GET', `/reviews/${id}/file?path=${file}&side=new`);
+        await mcp('get_hunk', { review: id, file });
+      }
+      await call('POST', `/reviews/${id}/refresh`, {});
+      await mcp('get_review', { review: id });
+      await mcp('list_threads', { review: id, status: 'all' });
     }
     await call('GET', '/reviews?project=app');
     await call('GET', `/checkout?project=app${where === 'worktree' ? '&worktree=feature' : ''}`);

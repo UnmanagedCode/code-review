@@ -23,7 +23,7 @@ A **review** is a persisted discussion about one checkout (a project's main chec
 
 ### Submodules
 
-A range or commit review of a project whose git submodule changed shows the submodule's own changed files, not only the reference to its commit.
+A review of a project whose git submodule changed shows the submodule's own changed files, not only the reference to its commit.
 
 | Case | File list and diff |
 |---|---|
@@ -31,15 +31,18 @@ A range or commit review of a project whose git submodule changed shows the subm
 | Added / removed | `.gitmodules`, the reference row, then every file as added / deleted |
 | Contents cannot be shown | the reference row with a note saying why; the rest of the review as normal |
 | Folder replaced by a submodule, or the reverse | the project's own files and the reference row with its note; the submodule's files are not listed |
-| Uncommitted review | the reference row only (`…-dirty` when the submodule has edits or untracked files); its files are not listed |
+| Uncommitted review, edits inside, not moved | only the files edited, deleted or untracked inside the submodule; no reference row |
+| Uncommitted review, moved | the reference row (`…-dirty` when there are uncommitted edits inside), then one entry per file, from the commit the project records to the submodule's working tree |
+| Not initialised, not moved | nothing |
 
-- **Same as any other file.** Files inside a submodule take verdicts, viewed marks, groups, line and file threads and citations, and show in past rounds, comparisons and the commit filter. The reference row takes them too. A submodule inside a submodule works the same way, under its full path.
+- **Same as any other file.** Files inside a submodule take verdicts (none in an uncommitted review, as for every file there), viewed marks, groups, line and file threads and citations, and show in past rounds, comparisons and the commit filter. The reference row takes them too. A submodule inside a submodule works the same way, under its full path.
 - **Notes** (`submoduleNote`; the row carries a warning mark, the diff the sentence):
   - the submodule is not initialised in this checkout;
   - a commit the reference names is not in the local copy of the submodule;
   - the submodule's diff is over the size limit;
   - the project's own files at this path were replaced by, or replace, the submodule;
   - git could not read the submodule.
+- **Threads while the contents cannot be shown.** An uncommitted review keeps the threads inside the submodule as they are, instead of deleting those whose lines it cannot find, and follows the lines again once they can be read.
 - **Where the files come from.** The local copy only: the submodule's checkout, else its store in this worktree, else the main checkout's. When the copy a review was read from goes away, the next read looks again. Nothing is fetched, initialised or updated, and no code is stored with the review. A note about a missing or unreadable copy goes away by itself once the commits are there (`git submodule update`).
 - **After a worktree is deleted,** its submodule commits are gone with it unless they were also fetched into the main checkout's submodule; the reference row then shows with its note.
 - **While the contents cannot be shown,** verdicts already given inside the submodule still stand: the review's hunk counts, `mergeBlockers` and the round prompt keep counting them, though no file lists those hunks. A rejection inside keeps blocking until the contents are back and you change it, or a refresh resets it.
@@ -48,6 +51,9 @@ A range or commit review of a project whose git submodule changed shows the subm
 Limitations:
 
 - An added submodule lists its whole tree; a large one makes the review slower to open.
+- A submodule that lost its `.git` looks unchanged to git: an uncommitted review no longer lists its edits, and deletes the threads on them.
+- While git cannot run in a checked-out submodule at all (a damaged index, a `.git` file naming nothing), the project's own `git status` and `git diff` fail: every review of that checkout, of any kind, and a review list that holds one answer with git's error. Threads and verdicts stay.
+- In an uncommitted review, a repository git does not track inside a submodule is not listed, as in the project itself.
 - The diff is old commit → new commit, so moving a submodule onto newer upstream code includes the upstream changes.
 - Moving a submodule's directory outdates the threads inside it; moved and bumped in one change, it shows every file deleted and added.
 - In a comparison, context cannot be expanded in a submodule whose reference is back at its base in the later round.

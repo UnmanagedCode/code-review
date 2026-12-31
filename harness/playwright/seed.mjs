@@ -254,7 +254,16 @@ export async function seed() {
         addSubmodule(mm, lib, 'libs/foo');
         const missingBase = mm.commit({}, 'add submodule');
         commitReference(mm, 'libs/foo', 'b'.repeat(40));
-        return { moved: await open('submodule', 'Moved submodule', movedBase), missing: await open('submodule-missing', 'Unpushed submodule', missingBase) };
+        // An edited and an untracked file inside, none committed there; the reference has not moved.
+        const md = w.addWorktree('submodule-dirty');
+        addSubmodule(md, lib, 'libs/foo');
+        md.commit({}, 'add submodule');
+        const dirty = bindRepo(path.join(md.dir, 'libs/foo'), () => {});
+        dirty.write('src/a.c', lines(20, 'a').replace('a3\n', 'a3 edited\n'));
+        dirty.write('src/new.c', 'n1\nn2\n');
+        md.write('libs/zed.txt', 'z\n');
+        const dirtyId = (await call('POST', 'reviews', { project: 'app', worktree: 'submodule-dirty', kind: 'uncommitted', title: 'Edits inside a submodule' })).review.id;
+        return { dirty: dirtyId, editDirty: (rel, content) => dirty.write(rel, content), moved: await open('submodule', 'Moved submodule', movedBase), missing: await open('submodule-missing', 'Unpushed submodule', missingBase) };
       },
       /** Makes the fake cc refuse every exec as SYSTEM_UNREACHABLE (true) or run them again (false). */
       /** Commits files to a seeded worktree (`feature`, `syntax` or `guided`); a review of it changes only when refreshed. */

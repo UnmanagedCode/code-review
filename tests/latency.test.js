@@ -255,6 +255,29 @@ test('a submodule that goes away costs one cold read, and a kept snapshot costs 
   assert.deepEqual([await past(), await past()], [warm + 1 + 2, warm]);
 });
 
+test('an uncommitted read costs one exec more for its dirty submodules together and two per submodule, threads inside included', async (t) => {
+  // Invariant: a submodule costs what a checkout does (scan and finish), the lines its threads sit on are read in the
+  // finishing call, and a submodule that did not change costs nothing.
+  w = await world();
+  const lib = makeRepo();
+  t.after(() => lib.cleanup());
+  lib.commit({ 'l.c': lines(9, 'l') });
+  const [dep, dep2] = ['dep', 'dep2'].map((at) => addSubmodule(w.repo, lib, at));
+  w.repo.commit({}, 'add submodules');
+  w.repo.write('a.js', editLines({ 2: 'two' }));
+  const { id } = ok(await reviews.openReview({ project: 'app', kind: 'uncommitted' }, HUMAN)).review;
+  const cost = async () => (await counted(() => reviews.getReview(id))).execs.length;
+  assert.equal(await cost(), 2);
+  dep.write('l.c', lines(9, 'l').replace('l2\n', 'two\n'));
+  assert.equal(await cost(), 2 + 1 + 2);
+  for (const side of ['old', 'new']) ok(await threads.annotate(id, HUMAN, { anchor: { kind: 'lines', file: 'dep/l.c', side, startLine: 2 }, kind: 'comment', body: 'x' }));
+  dep.write('l.c', `top\n${lines(9, 'l').replace('l2\n', 'two\n')}`);
+  assert.equal(await cost(), 2 + 1 + 2);
+  assert.deepEqual(store.read(id).threads.map((x) => x.anchor.startLine), [2, 3]);
+  dep2.write('u.c', 'u\n');
+  assert.equal(await cost(), 2 + 1 + 2 * 2);
+});
+
 test('unreadable submodules are asked about again on every read, at one lookup, plus one diff where a repository was found', async (t) => {
   // Invariant: what a later read may answer is not cached, and costs a fixed number of execs.
   t.mock.method(console, 'warn', () => {});

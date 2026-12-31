@@ -88,7 +88,7 @@ Then Settings → Plugins → Rescan, and enable.
 - Each System that holds a reviewed project needs `git` ≥ 2.17 (`status --porcelain=v2 --no-ahead-behind`), a POSIX `sh`, `mkdir`, `cp`, `touch -r`, `rm`, `ls`, `awk`, `wc`, `head`, `realpath`, `readlink` and `cat`, and a `TMPDIR` (default `/tmp`) that is absolute and outside the project's tree.
 - Add to prompt replaces any context chip pending in the recipient's composer (cc holds one per session).
 - The commit-filter view of a range review is read-only.
-- A changed submodule's files show in range and commit reviews only, read from the local copy of the submodule; an uncommitted review shows just its reference row ([features](docs/features.md#submodules)).
+- A changed submodule's files are read from the local copy of the submodule; without one the review shows just its reference row and why ([features](docs/features.md#submodules)).
 - Past-round views are read-only; open/resolved there is the thread's current status (unless it went outdated later), and they show no verdicts.
 - Uncommitted edits are not pushed: the UI re-fetches on focus or an interval.
 - A branch `base` follows its branch at each refresh. A sha base moves only when history is rewritten under the review (a sync or rebase): to the new fork point, or to its rebased counterpart by patch id. A sha base on the base branch other than the old fork point does not follow (`BASE_NOT_FORK_POINT`); a Refresh then keeps it, so the range includes upstream commits.

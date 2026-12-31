@@ -178,6 +178,22 @@ test('a thread inside a submodule follows its line, stays while the submodule ca
   assert.deepEqual(store.read(id).threads.map((x) => x.id), [file.id]);
 });
 
+test('while a submodule cannot be read, a thread on a missing file beside it goes and one inside it stays', async (t) => {
+  // Invariant: threads are spared by the submodule's path as a directory, so a sibling whose name starts the same is not.
+  t.mock.method(console, 'warn', () => {});
+  const { wt, foo } = await submodule();
+  const beside = ['libs/foo2/x', 'libs/football.c'];
+  foo.write('src/new.c', 'n1\n');
+  for (const file of beside) wt.write(file, 'x1\n');
+  const id = await open();
+  const inside = await annotate(id, { kind: 'lines', file: 'libs/foo/src/new.c', side: 'new', startLine: 1 });
+  for (const file of beside) for (const anchor of [{ kind: 'file', file }, { kind: 'lines', file, side: 'new', startLine: 1 }]) await annotate(id, anchor);
+  for (const file of beside) wt.remove(file);
+  answerIn(foo, FAILED);
+  assert.deepEqual(rows(await filesOf(id)), [[FOO, 'modified', null, UNREADABLE]]);
+  assert.deepEqual(store.read(id).threads.map((x) => x.id), [inside.id]);
+});
+
 test('a refresh makes a new round only when content in the submodule or the project changed', async () => {
   // Invariant: the fingerprint covers what a submodule's files contain, not when they were touched or what is staged there.
   const { wt, foo, bar } = await submodule();

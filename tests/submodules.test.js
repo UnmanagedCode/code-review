@@ -493,6 +493,24 @@ test('the commit filter, a past round and a round comparison show submodule file
   assert.ok(fileOf(cmp.files, 'libs/foo/new name.c').threads.some((x) => x.id === t.id));
 });
 
+test('refreshing a range review to a submodule commit that cannot be read outdates the open threads inside', async () => {
+  // Invariant: only an uncommitted review spares threads under a noted row; a range review moves to a new round, where a thread
+  // without its lines is outdated, never left open on lines the round does not have.
+  const { lib } = await withSubmodule();
+  const { wt, foo } = worktree();
+  foo.commit(EDIT);
+  wt.commit({ 'z.txt': 'z\n' }, 'bump');
+  const { id } = await open();
+  const annotate = async (anchor) => ok(await threads.annotate(id, HUMAN, { anchor, kind: 'comment', body: 'x' })).thread.id;
+  const inside = [await annotate({ kind: 'lines', file: 'libs/foo/src/a.c', side: 'new', startLine: 3 }), await annotate({ kind: 'file', file: 'libs/foo/src/new.c' })];
+  const outside = await annotate({ kind: 'file', file: 'z.txt' });
+  commitReference(wt, FOO, lib.commit({ 'later.c': 'l\n' }));
+  assert.equal(ok(await reviews.refreshReview(id, HUMAN)).threads.outdated, 2);
+  assert.equal(fileOf(await filesOf(id), FOO).submoduleNote, COMMIT_MISSING);
+  const status = Object.fromEntries(store.read(id).threads.map((t) => [t.id, t.status]));
+  assert.deepEqual([...inside, outside].map((t) => status[t]), ['outdated', 'outdated', 'open']);
+});
+
 test('viewed marks, verdicts and a group on submodule hunks survive a refresh that does not touch the submodule', async () => {
   // Invariant: submodule hunk ids depend only on the file's project path and its changed lines.
   await withSubmodule();

@@ -1,7 +1,8 @@
 // The read-only invariant over REST and MCP: no read touches a reviewed checkout. For every review kind on a main
 // checkout and a linked worktree, every read route (and the store-only writes, which read the tree too) leaves the
 // whole tree — working files, directories and `.git`, the common git dir included — byte- and mtime-identical,
-// and leaves nothing in the system's TMPDIR.
+// and leaves nothing in the system's TMPDIR. The exceptions (a clean/smudge filter, a split index's timestamp) are in
+// docs/architecture.md, Git.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -374,8 +375,9 @@ async function submoduleProject(inWorktree, tag) {
 for (const where of ['main', 'worktree', 'deleted worktree']) {
   test(`every read route leaves a project with submodules untouched, its stores and upstreams included (${where})`, async () => {
     // Invariant: reading a moved, a nested, an added, a removed and a lagging submodule, from its checkout, from the store a
-    // removal or a deleted worktree leaves, and in an uncommitted review from the working trees of a dirty one and the dirty one
-    // inside it (edits, untracked files, a path to restage, a stale index), writes nothing in the project, any submodule, any git dir or TMPDIR, and leaves the upstreams alone.
+    // removal or a deleted worktree leaves, and in an uncommitted review from the working trees of a dirty one, the dirty one
+    // inside it (edits, staged and untracked files, a path to restage, a stale index) and one moved and dirty, writes nothing in
+    // the project, any submodule, any git dir or TMPDIR, and leaves the upstreams alone.
     w = await world();
     w.session('s-agent');
     const deleted = where === 'deleted worktree';
@@ -394,15 +396,20 @@ for (const where of ['main', 'worktree', 'deleted worktree']) {
       w.repo.git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'update', '--init', '--recursive', 'dep', 'new');
       co.destroy();
     } else {
-      // In the submodule and in the one inside it: a tracked edit, an untracked file, a restaged `rm --cached` path, a stale index.
+      // In the submodule and in the one inside it: a tracked edit, a staged and an untracked file, a restaged `rm --cached` path, a stale index.
       const future = new Date(Date.now() + 5000);
       for (const [dir, edited, stale] of [['dep', 'l.c', 'm.c'], ['dep/deps/bar', 'deep.c', 'k.c']]) {
         const sub = bindRepo(path.join(co.dir, dir), () => {});
         sub.write(edited, `live\n${lines(9, 'x')}`);
+        sub.write('s.c', 'staged\n');
+        sub.git('add', 's.c');
         sub.write('u.c', 'untracked\n');
         sub.git('rm', '--cached', '-q', 'r.c');
         fs.utimesSync(path.join(sub.dir, stale), future, future);
       }
+      const ahead = bindRepo(path.join(co.dir, 'new'), () => {}); // moved and dirty
+      ahead.commit({ 'q.c': 'committed\n' });
+      ahead.write('q.c', 'committed\nlive\n');
     }
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-ro-tmp-'));
     cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -435,8 +442,8 @@ for (const where of ['main', 'worktree', 'deleted worktree']) {
     if (!deleted) {
       const id = ids.uncommitted;
       const live = (await call('GET', `/reviews/${id}/diff`)).files.map((f) => f.path);
-      assert.deepEqual(live, ['dep/deps/bar/deep.c', 'dep/deps/bar/u.c', 'dep/l.c', 'dep/u.c', 'lag']);
-      for (const file of ['dep/l.c', 'dep/deps/bar/deep.c', 'dep/u.c']) {
+      assert.deepEqual(live, ['dep/deps/bar/deep.c', 'dep/deps/bar/s.c', 'dep/deps/bar/u.c', 'dep/l.c', 'dep/s.c', 'dep/u.c', 'lag', 'new', 'new/q.c']);
+      for (const file of ['dep/l.c', 'dep/deps/bar/deep.c', 'dep/s.c', 'dep/u.c', 'new', 'new/q.c']) {
         await call('POST', `/reviews/${id}/threads`, { anchor: { kind: 'lines', file, side: 'new', startLine: 1 }, kind: 'comment', body: 'see dep/m.c#L1' });
         await call('GET', `/reviews/${id}/file?path=${file}&side=new`);
         await mcp('get_hunk', { review: id, file });

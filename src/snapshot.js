@@ -287,12 +287,12 @@ function withLines({ kind, repo, checkout, baseSha, headSha, files, subs, finger
   async function lineCounts(of) {
     const counted = (f) => !f.binary && !f.tooLarge && (f.status === 'modified' || f.status === 'renamed');
     const known = new Map();
-    const misses = new Map(); // placeKey of a source -> {src, paths: [[project path, its path there]]}
+    const misses = new Map(); // repository and base commit -> {src, paths: [[project path, its path there]]}
     for (const p of new Set(of.filter(counted).map((f) => f.oldPath ?? f.path))) {
       const src = sourceOf(p);
       const key = countKey(src.baseSha, src.at);
       if (!lineCountCache.has(key)) {
-        const group = placeKey(src.place);
+        const group = `${placeKey(src.place)}\0${src.baseSha}`;
         if (!misses.has(group)) misses.set(group, { src, paths: [] });
         misses.get(group).paths.push([p, src.at]);
         continue;

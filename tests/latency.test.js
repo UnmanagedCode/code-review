@@ -227,7 +227,7 @@ test('a changed submodule costs a committed read two execs more the first time a
   assert.equal((await counted(() => reviews.getReview(one.id))).execs.length, 1);
   const first = await counted(() => reviews.diff(one.id, {}));
   assert.deepEqual(ok(first.value).files.map((f) => f.lineCount), Array.from({ length: 4 }, (_, i) => (i % 2 ? { old: 9, new: 9 } : { old: 1, new: 1 })));
-  assert.ok(first.execs.length <= 1 + 3, `${first.execs.length} execs`);
+  assert.equal(first.execs.length, 1 + 3);
   assert.equal((await counted(() => reviews.diff(one.id, {}))).execs.length, 1);
 });
 

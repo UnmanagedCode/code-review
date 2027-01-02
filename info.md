@@ -32,7 +32,7 @@ On a narrow screen, a step opens full screen, with a back arrow to the list of s
 
 ## Good to know
 
-- Needs Node.js 24 or newer on cc's machine, and git 2.17 or newer with standard Unix shell tools wherever a reviewed project lives.
+- Needs git 2.17 or newer with standard Unix shell tools wherever a reviewed project lives.
 - Reviews are files in your projects folder, under `.code-conductor/plugins/data/code-review`, outside your repositories.
 - cc has no sign-in, and neither does this plugin: anyone who can open cc can open and decide reviews as you would.
 - Uncommitted reviews let you read work that isn't committed yet, but accepting and rejecting needs a commit.
